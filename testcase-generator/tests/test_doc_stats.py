@@ -72,8 +72,16 @@ check("注入预审项数漂移 → exit 1", r.returncode == 1, f"exit={r.return
 check("漂移被点名（含应为 N）", "漂移" in r.stdout and "应为 14" in r.stdout, r.stdout[-400:])
 
 # ---------- --apply 能修回 ----------
+# 快照：--apply 只该动真正漂移的文件，不许顺手重写别的（行尾会被统一成 LF）
+sk_before = open(os.path.join(copy, "SKILL.md"), "rb").read()
+pre_before = open(os.path.join(copy, "scripts", "prescreen.py"), "rb").read()
+
 r = run("doc_stats.py", ["--apply"], skill=copy)
 check("--apply exit 0", r.returncode == 0, f"exit={r.returncode}")
+check("--apply 不重写未漂移文件（SKILL.md 字节不变）",
+      open(os.path.join(copy, "SKILL.md"), "rb").read() == sk_before)
+check("--apply 不重写未漂移文件（prescreen.py 字节不变）",
+      open(os.path.join(copy, "scripts", "prescreen.py"), "rb").read() == pre_before)
 r = run("doc_stats.py", ["--check"], skill=copy)
 check("--apply 后复查一致", r.returncode == 0, f"exit={r.returncode} {r.stdout[-300:]}")
 

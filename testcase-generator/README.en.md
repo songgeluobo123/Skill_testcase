@@ -21,6 +21,7 @@ Writing test cases by hand hits three recurring problems: **incomplete requireme
 - 🧩 **Function-point decomposition**: break requirements into atomic function points, produce test points per point (5 dimensions)
 - 🎯 **Four-scenario quota**: per function point, `1 positive : ≥3 negative/boundary` and **≥1 permission case** (not logged in / no permission / cross-role escalation); happy-path-only modules are flagged as imbalanced
 - 📊 **Equivalence / boundary matrix (mandatory Step 3.5)**: enumerate each field's equivalence classes and boundary points, **one item per row**, each pointing back to concrete cases; `matrix_lint.py` blocks boundary-point shortage, unconsumed classes, fabricated requirement IDs, `[assumption]` over 30%, and column shift. It is the only fuel for the density gate — without it, "6 cases" just rephrases the same test
+- 🔄 **State model (mandatory Step 3.6, stateful features only)**: write states / events / transitions / guards / invalid transitions as one table, then `state_model.py cover` counts **0-switch / 1-switch / invalid-attempt** coverage and lists the edges **no case has traversed**. Skipped entirely when the trigger criteria miss (zero cost for non-stateful features). Why: with the same 6 cases and the same priority shape, the set without a rollback path scores 71% transition coverage vs 100% for the completed set — while the 14 prescreen checks and the score output are byte-identical (see `references/state_model.md`)
 - 🎯 **Priority model**: unified P0–P3 scale (no P4) — P0 feasibility/concept testing, P1 main-flow must-test, P2 display completeness, P3 aesthetics & compatibility; P0 is release-blocking; share thresholds are adjustable per project at checkpoint ① (see "Priority model" below)
 - 🛡️ **Quality prescreen gate (14 checks)**: 10 structural checks (coverage / method linkage / no fabrication / no duplication / priority share / expected-result checkability / title & unique ID / scenario-composition quota / orphan cases) + 4 depth checks (**per-requirement density / method-consistency / requirement-level scenario quota / range-case detection**). Note: the density check is **off by default** (`--min-cases-per-rule 0`) and checks 12-14 only warn; **the Step 5 template hard-writes all four to `block`** — a green run on defaults alone is fake green
 - 🔍 **Coverage audit (reverse direction)**: review an existing case library against requirements and produce **module-level** coverage plus three gap types (G1 missing / G2 imbalanced scenarios / G3 nominal coverage); reads `.xlsx` directly (see `references/coverage_audit.md`)
@@ -54,7 +55,7 @@ testcase-generator/
 ├── README.md                # Chinese documentation
 ├── README.en.md             # English documentation
 ├── LICENSE                  # MIT
-├── references/              # Methodology & specs (23 files; organized by layer below, physically flat)
+├── references/              # Methodology & specs (24 files; organized by layer below, physically flat)
 │   ├── analysis_gate.md      # ★ analysis gate & hard constraints (two phases + STOP & ASK + H1–H5)
 │   ├── case_design.md        # ★ sole authority for case authoring: design principles + 4-field spec + type mapping + priority + granularity
 │   ├── naming_rules.md       # 7 hard naming red-lines + case-ID convention (TC-{module}-{seq})
@@ -64,6 +65,7 @@ testcase-generator/
 │   ├── test_methods.md       # 6 black-box methods explained + ordered stacking
 │   ├── testpoint_checklist.md# Test-point 5-dimension checklist + coverage list
 │   ├── equivalence_matrix.md # ★ Equivalence/boundary matrix (mandatory Step 3.5 artifact, one item per row)
+│   ├── state_model.md        # ★ State model (mandatory Step 3.6, stateful only; four coverage levels + lint M1–M9)
 │   ├── multimodal.md         # Multimodal UI reading (image → cases)
 │   ├── excellent_case_patterns.md # ★ evidence-based patterns (10 practices + self-check + anti-patterns)
 │   ├── priority_p0_p3.md     # P0–P3 grading strategy (priority)
@@ -74,17 +76,18 @@ testcase-generator/
 │   ├── coverage_audit.md     # ★ coverage audit (reverse): module drill-down + G1/G2/G3 gaps
 │   ├── mutation_review.md    # ★ strength gate (P0 blocking): requirement-level mutation + killer_pattern spec
 │   ├── defect_loop.md        # ★Defect loop (real-defect layer): escape gap G4 + gap classes + backfill order
-│   ├── workflow.md           # Quality-assurance overview (five gates + one retrospective + accelerators)
+│   ├── workflow.md           # Quality-assurance overview (seven gates + one retrospective + accelerators)
 │   └── memory_mechanism.md   # Memory mechanism
-└── scripts/                 # Executable scripts (20, Python 3.13/3.14)
+└── scripts/                 # Executable scripts (23, Python 3.13/3.14)
     ├── extract_requirements.py  # Step1 extract requirement rule list
     ├── map_coverage.py          # Case ↔ requirement coverage mapping
     ├── prescreen.py             # Quality prescreen gate (14 checks)
     ├── matrix_lint.py           # Step 3.5 matrix lint (boundary count / unconsumed classes / column shift)
+    ├── state_model.py           # Step 3.6 state model (lint the model + cover 0/1-switch + render review table)
     ├── coverage_audit.py        # Coverage audit (module drill-down + gap report)
     ├── mutation_audit.py        # Strength audit (requirement-level mutation, experimental, warn by default)
     ├── score_testcases.py       # Quality scoring
-    ├── to_excel.py              # Export 10-column Excel (`--emit-template` for blank template; `--with-environment`/`--with-remark`/`--with-defect` stack to 11–13 columns)
+    ├── to_excel.py              # Export 15-column Excel (`--emit-template` for blank template; `--with-environment`/`--with-remark`/`--with-defect`/`--with-state` stack up to 17 columns)
     ├── defect_audit.py          # Defect loop (escaped list / zero-coverage modules / gap backfill, non-blocking)
     ├── selftest_defect.py       # Offline self-test for defect_audit (17 assertions)
     ├── to_xmind.py              # Export XMind

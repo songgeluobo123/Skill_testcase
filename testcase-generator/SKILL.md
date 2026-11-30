@@ -118,6 +118,30 @@ UI / 视觉 / 文案维度（界面交互、UI 元素清单、文字查验、数
 
 **本步输出**：矩阵 Markdown + lint 报告。
 
+### Step 3.6 — 状态模型（强制中间产物 · **仅状态型功能点**）
+
+矩阵管「一个**字段**的取值域」，本步管「一个**对象**的生命周期」。两者是正交维度，不互相替代；**非状态型功能点整步跳过**（在测试点里记一句「非状态型」），不要为流程完整硬造状态机。
+
+- **触发判据（命中任意一条才建）**：需求里有明确状态名词（待机/下载中/已登录/会话过期/已配对）；有时序词（之后/直到/仅当/不再/超时/恢复/断开/中断/重试）；是升级·配对·连接·登录·休眠·模式切换这类生命周期；缺陷历史出现过"状态不对"。
+- **规范**：`references/state_model.md`。核心是**一条边一行 + 每条边都有 `action`**：`状态 / 事件 / 守卫 / 目标状态 / 迁移动作·可观测结果 / 覆盖 R-ID`，外加**非法迁移清单**（状态表里那些"不该发生"的格子，一格一条）。
+- **产物（JSON 是唯一事实来源，Markdown 由它渲染，禁止两边各改一半）**：`test_output/{版本+需求名}/testpoint/state_model.json` + `.../状态模型.md`
+- **校验命令**：
+  ```bash
+  # 建完模型先 lint：检查点⓪ 人审必须 --strict（缺 action / 缺 expect 即阻断）
+  python scripts/state_model.py lint testpoint/state_model.json --strict \
+         --requirement-rules requirements.json -o testpoint/状态模型lint.md
+  # 渲染人审用 Markdown（检查点⓪ 要看的表）
+  python scripts/state_model.py render testpoint/state_model.json -o testpoint/状态模型.md
+  # 出完用例再数覆盖：默认 --gate off 只出数；项目确认口径后再 downgrade 到 warn/block
+  python scripts/state_model.py cover testpoint/state_model.json test_cases.json \
+         --gate warn -o testpoint/状态覆盖报告.md
+  ```
+- **覆盖算术（分子只认显式 `state_path`，不做文本推断）**：状态覆盖（只报告）/ **0-switch 迁移覆盖**（主门槛，默认下限 90%）/ 1-switch 迁移对覆盖 / 非法迁移尝试数 / round-trip 条数。落在本模块但没写 `state_path` 的用例单列「未归因」，**不计入覆盖**。
+- **为什么强制**：同样是 6 条用例、同样优先级形状，不写回滚路径的一组 0-switch 只有 71%，补齐的一组 100%，而预审 14 项与评分的输出**逐字相同**——这个差距目前对任何闸门都不可见。真实库 T5102 有 40.5% 的用例落在状态型模块，其中显式迁移写法只有 2.5%。
+- **建完必过人审五问**（`state_model.md` 第八节）：模型错会导致覆盖算术全错，而"看起来完整"的模型比缺失的更危险。
+
+**本步输出**：`state_model.json` + 状态模型 Markdown + lint 报告（非状态型功能点：无产物，记一句豁免）。
+
 ### Step 4 — 测试用例模板确认
 
 1. 用 `references/output_format.md` 的 **15 列 Excel 模板规范**（v1.11.5 优秀库对齐：管理 4 列 + 用例 8 列 + 执行与追溯 3 列）；若项目有历史模板，运行 `scripts/to_excel.py --emit-template 模板.xlsx` 生成并对照。
@@ -127,7 +151,7 @@ UI / 视觉 / 文案维度（界面交互、UI 元素清单、文字查验、数
 
 ### Step 5 — 测试用例设计（含质量预审闸门）
 
-基于模板，应用 `references/case_design.md` 的 10 条设计原则 + 四字段编写规范（标题 / 前置条件 / 步骤 / 预期），把 Step 3 测试点 **+ Step 3.5 矩阵行**转化为可执行用例。**每条用例必须回指一个矩阵行**（不同的等价类或边界点），同一行被多条用例消费时要说明差异（不同入口/不同状态）；回指不上的用例说明它没有设计依据，要么补矩阵行、要么删掉。
+基于模板，应用 `references/case_design.md` 的 10 条设计原则 + 四字段编写规范（标题 / 前置条件 / 步骤 / 预期），把 Step 3 测试点 **+ Step 3.5 矩阵行**转化为可执行用例。**每条用例必须回指一个矩阵行**（不同的等价类或边界点），同一行被多条用例消费时要说明差异（不同入口/不同状态）；回指不上的用例说明它没有设计依据，要么补矩阵行、要么删掉。**状态型功能点的用例另外要回指迁移边**（可选字段 `state_path`，如 `["T1","T2","T5"]`；一条路径必须首尾相接，非法边单独成条）——不给 `state_path` 不算覆盖，只记为「未归因」。
 
 - 每条用例写 `priority`（P0–P3 四级之一，定级规则见 `references/priority_p0_p3.md` 的五维评分 + R1–R7 硬规则）、`design_method`（6 方法之一或多）、`module`、`precondition`、`steps`、`expected`、`test_data`、`coverage_rule`。
 - `test_type` **值域（两族并存，不得自造）**：
@@ -141,6 +165,7 @@ UI / 视觉 / 文案维度（界面交互、UI 元素清单、文字查验、数
 - **禁止合并（拆条判定见 `case_design.md` 拆条判定表）**：≥2 个并列子场景且预期不同 → 必须拆；状态组合 / 双端对比 / 多入口 → 一律拆；仅数据不同且预期相同 → 可合并 + 备注列展开。**范围性用例红线**：步骤含 `逐一/逐个/依次/分别/遍历` 而预期只有 1 条断言 → 必须拆或补全备注。
 - **量化下限（硬约束）**：每条需求 ≥ **6 条**用例（1~2 正向 + ≥3 异常/边界 + ≥1 权限）；每个数值/枚举字段 ≥ **3 个边界点**且预期含**具体数值**（`0%` / `100%` / `99.9`），禁止"显示正常"。三条的机械覆盖：第 1 条 → `prescreen.py` 第 11 项；第 2 条 → 第 12 项 + `matrix_lint.py` L2；第 3 条（禁止合并）→ **第 14 项「范围性用例」**（范围词 + ≥3 并列对象 + 预期仅 1 条断言即报出；备注列已逐项展开的降级为提示）。
 - **矩阵复核（Step 5 收尾必做）**：回填矩阵的「用例 ID」列，跑 `matrix_lint.py --stage full --cases test_cases.json`；未消费等价类与「未被矩阵引用的用例」都必须清零，否则说明用例与设计脱节。
+- **状态覆盖复核（仅状态型功能点）**：跑 `state_model.py cover ... --gate warn`，「未被消费的合法迁移」要逐条消项（补用例，或判定该边不该存在并从模型删除），「未归因」清单人工过一遍。**不要为了让百分比好看而写空壳用例**——那等于把闸门变成文字游戏。
 - **质量预审闸门**：运行下面的标准模板。共 **14 项**（另含 2 个内嵌子项 **11b 单例规则 / 11c 回归分离**），其中**命令行默认生效 13 项**：前 10 项为结构闸门（不达标即阻断，第 10 项孤儿用例默认直接阻断）；第 12/13/14 项命令行默认 `warn`；**第 11 项默认关闭**（`--min-cases-per-rule` 默认 `0`）。阈值按项目在**检查点①**确认（安全攸关软件上调 P0 占比）。
 
   ```bash
@@ -181,7 +206,7 @@ UI / 视觉 / 文案维度（界面交互、UI 元素清单、文字查验、数
 ### Step 6 — 测试用例输出
 
 1. 把审阅通过的用例结构化到 `test_cases.json`。
-2. **导出 Excel（强制）**：`scripts/to_excel.py test_cases.json -o "test_output/{版本+需求名}/testcase/{版本} 功能测试用例.xlsx"`（**默认 15 列**，详见 `references/output_format.md`；「测试环境」「备注」「实际结果」「测试数据」已内置，范围性用例的场景展开写备注列）。JSON 可选字段：`top_module`（顶级功能模块）、`device`（设备型号，缺省「公共」）、`app_version`（APP版本类型）、`actual`（实际结果，执行后回填）。既有 10 列项目用 `--legacy` 兼容；完成 Step 6.5 缺陷反哺后要落"这条用例关联过哪些真实缺陷"时加 `--with-defect`（末列「关联缺陷」，可与前两者叠加为 12/13 列，**不加则与旧版完全一致**）；需要**双向需求追溯**时加 `--with-rtm requirements.json`，在**第二个 sheet「需求追溯」**输出需求→用例 / 用例→需求 / 孤儿用例矩阵（见 `coverage_audit.md` 四·五）。
+2. **导出 Excel（强制）**：`scripts/to_excel.py test_cases.json -o "test_output/{版本+需求名}/testcase/{版本} 功能测试用例.xlsx"`（**默认 15 列**，详见 `references/output_format.md`；「测试环境」「备注」「实际结果」「测试数据」已内置，范围性用例的场景展开写备注列）。JSON 可选字段：`top_module`（顶级功能模块）、`device`（设备型号，缺省「公共」）、`app_version`（APP版本类型）、`actual`（实际结果，执行后回填）。既有 10 列项目用 `--legacy` 兼容；完成 Step 6.5 缺陷反哺后要落"这条用例关联过哪些真实缺陷"时加 `--with-defect`（末列「关联缺陷」，可与前两者叠加为 12/13 列，**不加则与旧版完全一致**）；状态型功能点需要把迁移路径一并交付时加 `--with-state`（末列「状态迁移」，如 `T1→T2→T5`，**不加则 15 列表头逐字节不变**）；需要**双向需求追溯**时加 `--with-rtm requirements.json`，在**第二个 sheet「需求追溯」**输出需求→用例 / 用例→需求 / 孤儿用例矩阵（见 `coverage_audit.md` 四·五）。
 3. **可选 XMind**：`scripts/to_xmind.py test_cases.json -o report.xmind --project <项目名>`。
 4. **质量评分**：`scripts/score_testcases.py test_cases.json`（**每项维度均需 ≥90**，任一不足即回退重生成）。
 5. **可选：覆盖率评审**：`scripts/coverage_audit.py test_cases.json requirements.json -o 覆盖率报告.md`（见 `references/coverage_audit.md`）。做**模块级**下钻，防"全局 95% 掩盖某模块 40%"；接手**存量用例库**时把第一个参数换成历史 `.xlsx` 即可直接评审。需要**双向追溯**时加 `--rtm-xlsx <用例Excel>`，把需求→用例 / 用例→需求 / 孤儿用例写入第二个 sheet。
@@ -408,6 +433,7 @@ PRD + 图片并存时交叉验证；只有图片时从图派生需求，无法�
 - `test_methods.md` — 6 种黑盒测试设计方法及有序叠加。
 - `testpoint_checklist.md` — 测试点 5 维度 + **四类场景强制配额**（1 正向 : ≥3 异常·边界 + ≥1 权限）+ 权限校验覆盖清单 + 列表/表单/导入导出/文件上传覆盖清单。
 - `equivalence_matrix.md` — **等价类/边界值矩阵（Step 3.5 强制中间产物）**：为什么必须一行一项（字段级写法会退化成假覆盖）、9 列定义、lint 规则 L1–L10（**必须分 `--stage design` / `--stage full` 两段跑**）、`[假设]` 行为什么不计入有效覆盖、流程位置「design 段未过 lint 不得进 Step 5」、真实样例回放与 6 类常见写法错误。
+- `state_model.md` — **状态模型（Step 3.6 强制中间产物 · 仅状态型功能点）**：触发判据（命中才建，非状态型 0 成本）、建模六步（状态/事件/合法迁移/守卫与动作/非法格/R-ID）、四级覆盖口径与分母定义（分子只认显式 `state_path`，不做文本推断）、`state_model.py` 的 lint M1–M9 与 cover 用法、**检查点⓪ 人审五问**、5 类真实写法错误、与矩阵/变异的分工（「矩阵管格子，模型管边，变异管红不红」）。
 - `case_design.md` — **用例编写规范唯一权威来源**：10 条设计原则 + 四字段编写规范（标题/前置条件/步骤/预期，已合并原 case_fields.md）+ 测试类型转化要点 + 优先级 P0–P3 四级（完整口径见 priority_p0_p3.md）+ 粒度学习要点。
 - `naming_rules.md` — 测试用例命名规则：目的与原则 + 7 条强制红线（长度 ≤30 字 / 无预期判定词 / 无序号前缀 / 无【】包裹 / 无冗余前缀 / 术语统一 / 无模糊量词）+ **用例编号规范**（`TC-{模块缩写}-{序号}`、必须显式写 `id`、全局唯一、编号不进标题）。命名评审必查。
 - `output_format.md` — Excel 10 列模板规范与字段定义。
@@ -433,8 +459,9 @@ PRD + 图片并存时交叉验证；只有图片时从图派生需求，无法�
 - `prescreen.py` — Step 5 质量预审闸门（**14 项**：覆盖率 / P0 / P2 占比 / 方法关联 / 无编造 / 无重复 / 预期可判定 / 标题规范·编号唯一 / 场景构成配额 / 孤儿用例 / **需求密度** / **方法一致性** / **需求级场景配额** / **范围性用例**；阈值全部可配，支持 6 方法。退出码 `0/1/2/3` = 通过/不达标/参数错/脚本崩溃）。
 - `coverage_audit.py` — Step 6 覆盖率评审（模块级下钻）：用例 `.json`/`.xlsx` × `requirements.json` → Markdown/JSON 报告，识别 G1 缺失 / G2 场景失衡 / G3 名义覆盖。
 - `matrix_lint.py` — Step 3.5 矩阵 lint 闸门：字段级边界点计数（L2）/ 未消费等价类（L3）/ 需求非编造（L4）/ `[假设]` 占比（L5）/ 用例回指真实性（L9）/ **列数错位（L1b）** 等 11 项；`--format json` 供流水线消费。
+- `state_model.py` — Step 3.6 状态模型闸门（**仅状态型功能点**）：`lint` 查模型自身（M1–M9：空模型 / 引用未声明状态 / 初始状态不是恰好一个 / **不可达状态** / 死胡同 / **迁移缺 action** / 非法边与合法边撞车 / 未绑 R-ID / 重复边），`cover` 出四级覆盖算术（状态 / **0-switch** / 1-switch / 非法尝试 / round-trip）并列出未被消费的边，`render` 渲染人审用 Markdown。**默认 `--gate off` 只出数**；分子只认显式 `state_path`，未归因不计入覆盖。
 - `mutation_audit.py` — Step 5.5 强度闸门（默认 `--mut-gate p0`，P0 规则 <90% 阻断）：用例 × `requirements.json` → 变异得分 + 零强度规则 + 零贡献用例；自动抽 TEXT/PRI/BND/NUM/NEG/DEL/ENUM **七类**变异体，`--semantic` 可挂 ORD/STM/IDEM，`--explain` 逐条排查 `killer_pattern`；支持 `.xlsx` 直读；变异体过少的规则判「证据不足」不误伤；P0 不可测量按未验证阻断（`unmeasurable_accepted` 可登记豁免）。
-- `to_excel.py` — Step 6 用例 JSON → `.xlsx`（10 列），`--emit-template` 生成模板；`--with-environment` / `--with-remark` / `--with-defect` 可叠加为 11–13 列。
+- `to_excel.py` — Step 6 用例 JSON → `.xlsx`（默认 15 列），`--emit-template` 生成模板；`--with-environment` / `--with-remark` / `--with-defect` / `--with-state` 可叠加至 17 列（**追加列一律排在最后**，不加则表头逐字节不变）。
 - `defect_audit.py` — Step 6.5 缺陷反哺评审（**默认不阻断**）：缺陷单（× 用例库）→ 数据体检 + 四态判定（`escaped` 可靠 / `suspected` 仅候选）+ 逃逸率区间 + DDF + 零覆盖模块 + 7 类缺口回填草案；`--layer 1|2|3`、`--module-map`、`--gate off|warn`（默认 off）、`--prevented-mode`（默认 off）。
 - `selftest_defect.py` — `defect_audit.py` 离线自测（17 项断言，自包含 fixture，不联网不依赖 openpyxl）。
 - `selftest_mutation.py` — `mutation_audit.py` 离线自测（21+ 断言：变异体生成 / `killer_pattern` 防假杀死 / 零强度判定）。
@@ -448,4 +475,4 @@ PRD + 图片并存时交叉验证；只有图片时从图派生需求，无法�
 ### tests/
 回归入口：`python tests/run_all.py`（改任何脚本前先跑，全绿再动手；`--list` 列文件，参数按名字过滤）。
 
-覆盖：预审结构闸门 / 密度与深度闸门 / 第 14 项范围性用例 / 矩阵 lint / 覆盖审计 / 输入就绪度 / 字段契约与退出码 / 方法词表与数据规则库。脚本走 `TC_SKILL` 环境变量或 `tests/` 上级目录解析技能路径，**不依赖本机绝对路径**。
+覆盖：预审结构闸门 / 密度与深度闸门 / 第 14 项范围性用例 / 矩阵 lint / **状态模型（lint·cover·render + A/B/C 反向验收）** / 覆盖审计 / 输入就绪度 / 字段契约与退出码 / 方法词表与数据规则库。脚本走 `TC_SKILL` 环境变量或 `tests/` 上级目录解析技能路径，**不依赖本机绝对路径**。

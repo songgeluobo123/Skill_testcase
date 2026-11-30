@@ -33,6 +33,17 @@ def read(p):
     return io.open(p, encoding="utf-8").read()
 
 
+def eol_of(p):
+    """该文件原本的行尾。--apply 必须按原样写回，否则会把整文件改成 LF。
+
+    2026-11-23 实测踩到：--apply 曾把 cache 里**所有**计数源文件重写一遍，
+    5 个 CRLF 文件被静默转成 LF，产生上千行无意义 diff（内容其实没变）。
+    """
+    with open(p, "rb") as f:
+        head = f.read()
+    return "\r\n" if b"\r\n" in head else "\n"
+
+
 def count_references():
     d = os.path.join(SKILL, "references")
     return len([f for f in os.listdir(d) if f.endswith(".md")])
@@ -151,9 +162,18 @@ def main():
         print(f"[漂移] {rel}: 「{got}」应为 {want}")
 
     if args.apply:
+        # 只写真正漂移的文件，且按原行尾写回。
+        # 早期写法 `for p, text in cache.items()` 会把所有计数源文件重写一遍，
+        # 未漂移的文件也会被改行尾（CRLF→LF），一次 --apply 造出上千行假 diff。
+        dirty = {rel for rel, _, _ in drift}
+        written = 0
         for p, text in cache.items():
-            io.open(p, "w", encoding="utf-8", newline="\n").write(text)
-        print(f"\n[已回写] {len(drift)} 处计数")
+            rel = os.path.relpath(p, SKILL).replace(os.sep, "/")
+            if rel not in dirty:
+                continue
+            io.open(p, "w", encoding="utf-8", newline=eol_of(p)).write(text)
+            written += 1
+        print(f"\n[已回写] {len(drift)} 处计数（{written} 个文件）")
         return 0
 
     print(f"\n共 {len(drift)} 处漂移；用 --apply 自动修正")
