@@ -29,15 +29,40 @@
 | 工具 | 用途 |
 |---|---|
 | `tools/skill_selfcheck.py` | **技能一致性自检**：引用 / 索引 / 计数 / 项数 / 规则数 / CLI 参数 / 编号连续性 / 字段契约 / 口径冲突，共 A–N 14 类。`--skill` 可指向同一技能的另一份副本 |
-| `tools/sync_skill_to_repo.py` | **本地 → 仓库同步**：逐个技能比对并写入，默认 dry-run，`--apply` 才落盘，`--prune` 才删冗余。文本统一 LF |
+| `tools/sync_all.py` | **三端同步（推荐）**：GitHub 端 ↔ 本地克隆 ↔ 使用的技能目录，闭环含 `pull` / 比对 / 全量同步 / 备份 / `commit+push` / 复核 |
+| `tools/sync_skill_to_repo.py` | **单向预检**：技能目录 → 克隆，只用于推送前比对，不能代替 `sync_all.py` |
 
-两者都**路径无关**：仓库根从脚本位置（`tools/` 的上级）推断，本地技能目录默认 `~/.workbuddy/skills`，可用 `TC_REPO` / `TC_SKILL` / `WB_SKILLS` 覆盖。
+三个工具都**路径无关**：仓库根从脚本位置（`tools/` 的上级）推断，本地技能目录默认 `~/.workbuddy/skills`，可用 `TC_REPO` / `TC_SKILL` / `WB_SKILLS` 覆盖。
 
 ```bash
-python tools/skill_selfcheck.py          # 自检，0 ERROR 才算过
-python tools/sync_skill_to_repo.py       # dry-run 看差异
-python tools/sync_skill_to_repo.py --apply
+python tools/skill_selfcheck.py                    # 自检，0 ERROR 才算过
+python tools/sync_all.py --status-only             # 看三端状态（只读）
+python tools/sync_all.py --apply --push            # 三端闭环（推荐）
+python tools/sync_skill_to_repo.py                 # 旧的单向 dry-run
 ```
+
+## 维护约定：每次技能操作后必须三端同步
+
+> **任何触及技能内容的操作**——改文档 / 改脚本 / 修 bug / 补规则 / 新增 reference / 拉取更新 / 发布版本——
+> **在该轮工作收尾前必须跑一次三端同步，并确认输出「三端已对齐（GitHub = 克隆 = 技能目录）✓」。**
+
+| 三端 | 位置 |
+|---|---|
+| ① GitHub 端 | `songgeluobo123/Skill_testcase`（唯一事实来源） |
+| ② 本地端 | 本仓库克隆 |
+| ③ 使用端 | `~/.workbuddy/skills/<技能>/`（WorkBuddy 实际加载） |
+
+**收尾三步（缺一不可）**：
+
+```bash
+python tools/skill_selfcheck.py                        # 1. 自检：0 ERROR / 0 WARN
+python <技能>/tests/run_all.py                         # 2. 回归：全绿
+python tools/sync_all.py --apply --push -m "提交信息"   # 3. 三端同步并推送
+```
+
+**为什么必须做成固定动作**：只同步"一半"（比如只 push 不同步技能目录）是这套流程最常见的失真源——① 有、② 有、③ 还是旧的，下次用技能时跑的是旧规则，而所有人以为已经发布。此前的教训包括：单向工具让人误以为"同步过了"而拉取方向从未被检查；Windows 上 CRLF/LF 差异被误报成文件被改过（判据必须先规范化行尾）。
+
+**冲突与回退**：②③ 两边都改过时 `sync_all` 会报冲突并退出 1、不擅自覆盖，需人工选 `--direction repo2local`（以仓库为准）或 `local2repo`（以技能目录为准）；覆盖使用端前会自动整目录备份到 `~/.workbuddy/skills_backup/<技能>_<时间戳>/`。
 
 ## 报告（`docs/`）
 

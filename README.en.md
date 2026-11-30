@@ -29,15 +29,33 @@ Release history: [CHANGELOG.md](CHANGELOG.md). 中文: [README.md](README.md)
 | Tool | Purpose |
 |---|---|
 | `tools/skill_selfcheck.py` | **Consistency self-check**: references / index / counts / item counts / rule counts / CLI flags / numbering continuity / field contract / deprecated wording — 14 categories (A–N). `--skill` points it at another copy of the same skill |
-| `tools/sync_skill_to_repo.py` | **Local → repo sync**: compares and writes skill by skill; dry-run by default, `--apply` to write, `--prune` to delete extras. Normalizes text to LF |
+| `tools/sync_all.py` | **Three-end sync (recommended)**: GitHub ↔ local clone ↔ active skill dir; closed loop with `pull` / compare / full sync / backup / `commit+push` / verify |
+| `tools/sync_skill_to_repo.py` | **One-way pre-check**: skill dir → clone, for pre-push diff only; not a substitute for `sync_all.py` |
 
-Both are **path-independent**: the repo root is inferred from the script location (`tools/`'s parent); the local skill dir defaults to `~/.workbuddy/skills` and can be overridden with `TC_REPO` / `TC_SKILL` / `WB_SKILLS`.
+All tools are **path-independent**: the repo root is inferred from the script location (`tools/`'s parent); the local skill dir defaults to `~/.workbuddy/skills` and can be overridden with `TC_REPO` / `TC_SKILL` / `WB_SKILLS`.
 
 ```bash
-python tools/skill_selfcheck.py          # 0 ERROR required
-python tools/sync_skill_to_repo.py       # dry-run
-python tools/sync_skill_to_repo.py --apply
+python tools/skill_selfcheck.py                    # 0 ERROR required
+python tools/sync_all.py --status-only             # read-only three-end status
+python tools/sync_all.py --apply --push            # closed loop (recommended)
+python tools/sync_skill_to_repo.py                 # legacy one-way dry-run
 ```
+
+## Maintenance rule: sync all three ends after every skill operation
+
+> **Any operation that touches skill content** — docs, scripts, bug fixes, new rules, new references,
+> pulling updates, releases — **must finish with a three-end sync, and the output must read
+> "三端已对齐（GitHub = 克隆 = 技能目录）✓"**.
+
+| End | Location |
+|---|---|
+| ① GitHub | `songgeluobo123/Skill_testcase` (single source of truth) |
+| ② Local | this repo clone |
+| ③ Active | `~/.workbuddy/skills/<skill>/` (what WorkBuddy actually loads) |
+
+**Three closing steps**: `skill_selfcheck.py` (0 ERROR) → `tests/run_all.py` (all green) → `sync_all.py --apply --push`.
+
+**Why a fixed routine**: partial sync (e.g. push without syncing the active dir) is the most common failure mode — ① and ② are current while ③ still runs old rules, yet everyone believes it shipped. Past lessons: one-way tools made "already synced" meaningless because the pull direction was never checked; CRLF/LF noise was misread as modified files (always normalize line endings before comparing).
 
 ## Reports (`docs/`)
 
