@@ -1,42 +1,46 @@
-"""本地技能目录 ↔ Skills 仓库：全量双向同步（含 git pull）。
+"""三端同步：GitHub 远端 ↔ 仓库克隆（本地端）↔ 使用的技能目录。
 
-## 为什么有这个脚本
+## 三个端
 
-`sync_skill_to_repo.py` 只做「本地 → 仓库」单向，且默认不删仓库多余文件。
-但真实工作流是双向的：
+  ① GitHub 端      github.com/songgeluobo123/Skill_testcase（唯一事实来源）
+  ② 本地端         仓库克隆目录（本脚本所在仓库，REPO_ROOT）
+  ③ 使用端         ~/.workbuddy/skills/<name>/（WorkBuddy 实际加载的技能）
 
-  在别的机器/别处改了仓库  →  pull 之后必须把**全量内容**同步到本地技能目录
-  在本地改了技能            →  同步到仓库并推送
+`sync_skill_to_repo.py` 只管 ②→③ 之外的一小段（本地技能→仓库克隆，单向、不删多余）；
+本脚本把三端接成闭环：
 
-漏掉任何一边，都会出现「本地技能是最新的、GitHub 上是旧的」或反过来。
-本脚本把「pull → 比对 → 按方向全量同步 → 校验零差异」做成一条命令。
+  pull（①→②）→ 比对（②↔③）→ 同步（②↔③）→ 提交推送（②→①）→ 三端复核
 
 ## 用法
 
-  python sync_all.py                    # dry-run：只看差异与建议方向
-  python sync_all.py --apply            # auto：单边有差异时自动同步
-  python sync_all.py --apply --direction repo2local   # 拉取后强制以仓库为准
-  python sync_all.py --apply --direction local2repo --prune
-  python sync_all.py --apply --no-pull  # 跳过 git pull（离线/已知已同步）
+  python sync_all.py                      # 只看三端状态与差异（dry-run，安全）
+  python sync_all.py --apply              # 同步 ②↔③（单边差异自动判断方向）
+  python sync_all.py --apply --push       # 同步后把②的改动提交并推送到①（完整闭环）
+  python sync_all.py --apply --push --message "fix: xxx"   # 自定义提交信息
+  python sync_all.py --apply --direction repo2local --push # 拉取后以仓库为准，并推回（通常无改动可推）
+  python sync_all.py --status-only        # 只打印三端状态，不做任何比对同步
 
 ## 方向与冲突
 
-  auto（默认）：只有一边有差异 → 从有差异的一边同步；
-                两边都改过（内容不同 或 各有多余文件）→ **报冲突，退出码 1**，不擅自覆盖。
-  repo2local  ：仓库全量覆盖本地（本地多余文件会删，删除前整目录备份）
-  local2repo  ：本地全量覆盖仓库（仓库多余文件默认保留 KEEP_NAMES，--prune 才删）
+  auto（默认） 只有一边有差异 → 从有差异的一边同步
+               两边都改过（内容不同 或 各有多余文件）→ 报冲突、退出码 1，不擅自覆盖
+  repo2local   仓库全量覆盖技能目录（技能目录多余文件会删，删除前整目录备份）
+  local2repo   技能目录全量覆盖仓库（仓库多余文件默认保留 KEEP_NAMES，--prune 才删）
 
 ## 安全
 
-  · 任何覆盖本地技能目录的操作前，先整目录备份到 ~/.workbuddy/skills_backup/<name>_<时间戳>/
-  · 行尾统一：比对时把 CRLF 规范化为 LF——否则 Windows 上会全是"假差异"
-  · 同步后自动复核，要求文件集合与内容哈希双向零差异
+  · 覆盖技能目录前整目录备份到 ~/.workbuddy/skills_backup/<name>_<时间戳>/
+  · 比对前把 CRLF 规范化为 LF——否则 Windows 上全是"假差异"
+  · 推送用一次性 token URL（不写入 .git/config）；token 依次取 GH_TOKEN / GITHUB_TOKEN
+    环境变量、或仓库上级工作区的 .workbuddy/github.txt
+  · 同步后复核：GitHub HEAD == 克隆 HEAD，且 克隆与技能目录逐文件哈希一致
 
-退出码：0 已一致/同步成功；1 存在冲突未处理；2 参数或路径错误；3 脚本崩溃
+退出码：0 三端已对齐；1 存在冲突/未推送；2 参数或路径错误；3 脚本崩溃
 """
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -53,8 +57,13 @@ SKILLS = ["testcase-generator", "test-case-sorter"]
 
 IGNORE_DIRS = {"__pycache__", ".git"}
 IGNORE_EXT = {".pyc", ".pyo"}
-# 仓库侧独有且正常（本地技能目录可以没有），local2repo 时永不删除
 KEEP_NAMES = {"LICENSE", "LICENSE.md", ".gitattributes", ".gitignore"}
+
+
+# ---------------------------------------------------------------- 工具
+def git(*args, timeout=120):
+    return subprocess.run(["git", "-C", REPO_ROOT, *args], capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", timeout=timeout)
 
 
 def walk(root):
@@ -65,23 +74,21 @@ def walk(root):
             if os.path.splitext(fn)[1].lower() in IGNORE_EXT:
                 continue
             p = os.path.join(dp, fn)
-            rel = os.path.relpath(p, root).replace("\\", "/")
-            out[rel] = p
+            out[os.path.relpath(p, root).replace("\\", "/")] = p
     return out
 
 
 def content_hash(p):
-    """规范化行尾后取哈希：Windows 上 CRLF 差异会伪装成内容改动。"""
     with open(p, "rb") as f:
         return hashlib.md5(f.read().replace(b"\r\n", b"\n")).hexdigest()
 
 
-def compare(local_dir, repo_dir):
-    L, R = walk(local_dir), walk(repo_dir)
-    only_l = sorted(set(L) - set(R))
-    only_r = sorted(set(R) - set(L))
-    diff = sorted(k for k in set(L) & set(R) if content_hash(L[k]) != content_hash(R[k]))
-    return L, R, only_l, only_r, diff
+def compare(a_dir, b_dir):
+    A, B = walk(a_dir), walk(b_dir)
+    only_a = sorted(set(A) - set(B))
+    only_b = sorted(set(B) - set(A))
+    diff = sorted(k for k in set(A) & set(B) if content_hash(A[k]) != content_hash(B[k]))
+    return A, B, only_a, only_b, diff
 
 
 def backup_local(local_dir, name):
@@ -104,7 +111,6 @@ def remove_files(root, rels):
         p = os.path.join(root, rel)
         if os.path.exists(p):
             os.remove(p)
-            # 清掉空目录（不清理 .git）
             d = os.path.dirname(p)
             while d and os.path.abspath(d) != os.path.abspath(root):
                 try:
@@ -117,66 +123,161 @@ def remove_files(root, rels):
                 d = os.path.dirname(d)
 
 
-def git_pull():
-    r = subprocess.run(["git", "-C", REPO_ROOT, "pull", "--ff-only"],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
-    return r.returncode, (r.stdout + r.stderr).strip()
+def token():
+    for k in ("GH_TOKEN", "GITHUB_TOKEN"):
+        if os.environ.get(k):
+            return os.environ[k]
+    cand = os.path.join(os.path.dirname(REPO_ROOT), ".workbuddy", "github.txt")
+    if os.path.exists(cand):
+        m = re.search(r"ghp_[A-Za-z0-9]+", open(cand, encoding="utf-8").read())
+        if m:
+            return m.group(0)
+    return None
 
 
+def remote_slug():
+    r = git("remote", "get-url", "origin")
+    url = (r.stdout or "").strip()
+    m = re.search(r"github\.com[:/](.+?)(?:\.git)?$", url)
+    return m.group(1) if m else None
+
+
+# ---------------------------------------------------------------- 三端状态
+def status_block(verbose=True):
+    """返回 (三端是否对齐, 待推送提交数, 技能目录差异数)。"""
+    print("\n=== 三端状态 ===")
+
+    # ① GitHub
+    head = git("rev-parse", "HEAD").stdout.strip()[:7]
+    msg = git("log", "-1", "--format=%s").stdout.strip()
+    git("fetch", "origin", "-q")
+    remote = git("rev-parse", "origin/main").stdout.strip()[:7]
+    behind = git("rev-list", "--count", "HEAD..origin/main").stdout.strip()
+    ahead = git("rev-list", "--count", "origin/main..HEAD").stdout.strip()
+
+    # ② 本地端（克隆）
+    dirty = len([x for x in git("status", "--porcelain").stdout.splitlines() if x.strip()])
+
+    print(f"  ① GitHub      {remote}")
+    print(f"  ② 本地克隆    {head}  {msg[:48]}")
+    print(f"     落后 {behind} / 待推送 {ahead} / 未提交 {dirty} 个文件")
+
+    # ③ 使用端
+    diffs_total = 0
+    for name in SKILLS:
+        ld, rd = os.path.join(LOCAL_ROOT, name), os.path.join(REPO_ROOT, name)
+        if not (os.path.isdir(ld) and os.path.isdir(rd)):
+            print(f"  ③ 技能 {name}: 目录缺失")
+            diffs_total += 1
+            continue
+        L, R, only_l, only_r, diff = compare(ld, rd)
+        n = len(only_l) + len(only_r) + len(diff)
+        diffs_total += n
+        tag = "完全一致 ✓" if n == 0 else f"差异 {n}（仅技能{len(only_l)}/仅克隆{len(only_r)}/内容{len(diff)}）"
+        print(f"  ③ 技能 {name}: {len(L)} 文件  {tag}")
+        if verbose and n:
+            if only_l:
+                print(f"      仅技能目录有: {only_l[:5]}")
+            if only_r:
+                print(f"      仅克隆有: {only_r[:5]}")
+            if diff:
+                print(f"      内容不同: {diff[:5]}")
+
+    aligned = (diffs_total == 0 and behind == "0" and ahead == "0" and dirty == 0)
+    return aligned, int(ahead or 0), diffs_total
+
+
+# ---------------------------------------------------------------- 推送
+def commit_and_push(message=None):
+    """把②的改动提交并推到①。返回 (状态, 说明)。"""
+    slug = remote_slug()
+    if not slug:
+        return "error", "无法解析 origin（不是 GitHub 仓库？）"
+
+    git("add", "-A")
+    staged = git("diff", "--cached", "--quiet").returncode != 0
+    if staged:
+        m = message or f"{time.strftime('%Y-%m-%d %H:%M:%S')} chore: 三端同步（{', '.join(SKILLS)}）"
+        c = git("commit", "-m", m)
+        if c.returncode != 0:
+            return "error", f"commit 失败：{(c.stderr or c.stdout).strip()[:200]}"
+        print(f"  [commit] {m}")
+
+    ahead = int(git("rev-list", "--count", "origin/main..HEAD").stdout.strip() or 0)
+    if ahead == 0:
+        return "noop", "无待推送提交"
+
+    tok = token()
+    url = (f"https://x-access-token:{tok}@github.com/{slug}.git" if tok
+           else f"https://github.com/{slug}.git")
+    for attempt in (1, 2, 3):                      # 代理抖动重试
+        r = git("push", url, "HEAD:main", timeout=180)
+        if r.returncode == 0:
+            return "ok", f"已推送 {ahead} 个提交 → GitHub"
+        err = (r.stderr or r.stdout).strip().splitlines()
+        print(f"  [push] 第 {attempt} 次失败：{err[-1][:140] if err else '未知'}")
+        time.sleep(2)
+    return "error", "push 连续 3 次失败（代理抖动？检查网络后重跑）"
+
+
+# ---------------------------------------------------------------- 主流程
 def main():
-    ap = argparse.ArgumentParser(description="本地技能目录 ↔ Skills 仓库 全量双向同步")
-    ap.add_argument("--apply", action="store_true", help="真正写入（默认 dry-run）")
-    ap.add_argument("--direction", choices=["auto", "repo2local", "local2repo"],
-                    default="auto", help="同步方向（默认 auto：单边差异自动判断）")
+    ap = argparse.ArgumentParser(description="三端同步：GitHub ↔ 仓库克隆 ↔ 使用中的技能目录")
+    ap.add_argument("--apply", action="store_true", help="真正同步②↔③（默认 dry-run）")
+    ap.add_argument("--push", action="store_true", help="同步后把②的改动提交并推送到①")
+    ap.add_argument("--message", "-m", help="自定义提交信息（配合 --push）")
+    ap.add_argument("--direction", choices=["auto", "repo2local", "local2repo"], default="auto")
     ap.add_argument("--no-pull", action="store_true", help="跳过 git pull")
-    ap.add_argument("--prune", action="store_true",
-                    help="local2repo 时删除仓库多余文件（KEEP_NAMES 永不删）")
+    ap.add_argument("--prune", action="store_true", help="local2repo 时删除仓库多余文件")
+    ap.add_argument("--status-only", action="store_true", help="只打印三端状态")
     args = ap.parse_args()
 
     if not os.path.isdir(REPO_ROOT):
         print(f"[错误] 仓库目录不存在: {REPO_ROOT}", file=sys.stderr)
         return 2
-    if not os.path.isdir(LOCAL_ROOT):
-        print(f"[错误] 本地技能目录不存在: {LOCAL_ROOT}", file=sys.stderr)
-        return 2
 
+    if args.status_only:
+        aligned, _, _ = status_block()
+        print("\n结论：" + ("三端已对齐 ✓" if aligned else "存在差异，见上"))
+        return 0 if aligned else 1
+
+    # ① → ②
     if not args.no_pull:
-        code, out = git_pull()
-        print(f"[git pull] {'成功' if code == 0 else f'失败({code})'}：{out.splitlines()[-1] if out else '已是最新'}")
-        if code != 0:
-            print("          （继续按本地现状比对；需要最新仓库内容时先手动处理 pull 冲突）")
+        r = git("pull", "--ff-only")
+        tail = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()
+        print(f"[pull ①→②] {'成功' if r.returncode == 0 else f'失败({r.returncode})'}："
+              f"{tail[-1][:120] if tail else '已是最新'}")
+        if r.returncode != 0:
+            print("             （继续按本地现状比对；pull 冲突需先手动处理）")
 
+    # ② ↔ ③
     conflicts, synced, clean = [], [], []
     for name in SKILLS:
         local_dir = os.path.join(LOCAL_ROOT, name)
         repo_dir = os.path.join(REPO_ROOT, name)
-        if not os.path.isdir(local_dir) or not os.path.isdir(repo_dir):
-            print(f"\n== {name}: 跳过（本地或仓库目录不存在）")
+        if not (os.path.isdir(local_dir) and os.path.isdir(repo_dir)):
+            print(f"\n== {name}: 跳过（技能目录或克隆目录不存在）")
             continue
 
         L, R, only_l, only_r, diff = compare(local_dir, repo_dir)
-        print(f"\n== {name}: 本地 {len(L)} / 仓库 {len(R)} 个文件")
+        print(f"\n== {name}: 技能目录 {len(L)} / 克隆 {len(R)}")
         if not (only_l or only_r or diff):
-            print("   完全一致 ✓（行尾规范化后逐文件哈希相同）")
+            print("   完全一致 ✓")
             clean.append(name)
             continue
-
         if only_l:
-            print(f"   仅本地有 {len(only_l)}: {only_l[:6]}{'…' if len(only_l) > 6 else ''}")
+            print(f"   仅技能目录有 {len(only_l)}: {only_l[:5]}")
         if only_r:
-            print(f"   仅仓库有 {len(only_r)}: {only_r[:6]}{'…' if len(only_r) > 6 else ''}")
+            print(f"   仅克隆有 {len(only_r)}: {only_r[:5]}")
         if diff:
-            print(f"   内容不同 {len(diff)}: {diff[:6]}{'…' if len(diff) > 6 else ''}")
+            print(f"   内容不同 {len(diff)}: {diff[:5]}")
 
-        # 方向判定
         direction = args.direction
         if direction == "auto":
-            two_sided = bool(diff) or (bool(only_l) and bool(only_r))
-            if two_sided:
+            if diff or (only_l and only_r):
                 conflicts.append(name)
-                print("   ⚠ 两边都有改动（内容冲突或各有多余文件）→ 不自动覆盖，需人工定方向："
-                      "\n     python sync_all.py --apply --direction repo2local   # 以仓库为准"
-                      "\n     python sync_all.py --apply --direction local2repo   # 以本地为准")
+                print("   ⚠ 两边都有改动 → 不自动覆盖。人工定方向："
+                      "\n     --direction repo2local（以仓库为准） / --direction local2repo（以技能目录为准）")
                 continue
             direction = "repo2local" if only_r else "local2repo"
 
@@ -184,47 +285,57 @@ def main():
             print(f"   [dry-run] 建议方向 {direction}，加 --apply 执行")
             continue
 
-        # 执行
         if direction == "repo2local":
-            bak = backup_local(local_dir, name)
-            print(f"   已备份本地 → {bak}")
-            copy_files(repo_dir, local_dir, sorted(set(R)))      # 仓库有的全部复制（含 LICENSE）
-            remove_files(local_dir, [k for k in only_l])          # 本地多余删除
-            print(f"   仓库 → 本地：复制 {len(R)} / 删除多余 {len(only_l)}")
+            print(f"   已备份 → {backup_local(local_dir, name)}")
+            copy_files(repo_dir, local_dir, sorted(set(R)))
+            remove_files(local_dir, [k for k in only_l])
+            print(f"   克隆 → 技能目录：复制 {len(R)} / 删除多余 {len(only_l)}")
         else:
             copy_files(local_dir, repo_dir, sorted(set(L)))
             extra = [k for k in only_r if os.path.basename(k) not in KEEP_NAMES]
             if extra and args.prune:
                 remove_files(repo_dir, extra)
-                print(f"   本地 → 仓库：复制 {len(L)} / 删除多余 {len(extra)}（--prune）")
-            elif extra:
-                print(f"   本地 → 仓库：复制 {len(L)}；仓库多余 {len(extra)} 未删（加 --prune 才删）")
+                print(f"   技能目录 → 克隆：复制 {len(L)} / 删除多余 {len(extra)}（--prune）")
             else:
-                print(f"   本地 → 仓库：复制 {len(L)}")
+                print(f"   技能目录 → 克隆：复制 {len(L)}"
+                      + (f"；克隆多余 {len(extra)} 未删（加 --prune）" if extra else ""))
 
-        # 复核
-        _L, _R, _ol, _or_, _d = compare(local_dir, repo_dir)
+        _L, _R, _ol, _or, _d = compare(local_dir, repo_dir)
         if direction == "local2repo":
-            _or_ = [k for k in _or_ if os.path.basename(k) not in KEEP_NAMES]
-        if _ol or _or_ or _d:
-            print(f"   ⚠ 复核仍有差异：仅本地{len(_ol)} / 仅仓库{len(_or_)} / 内容{len(_d)}")
+            _or = [k for k in _or if os.path.basename(k) not in KEEP_NAMES]
+        if _ol or _or or _d:
+            print(f"   ⚠ 复核仍有差异：{len(_ol)}/{len(_or)}/{len(_d)}")
             conflicts.append(name)
         else:
-            print("   复核：双向零差异 ✓")
+            print("   复核：零差异 ✓")
             synced.append(name)
 
-    print("\n" + "=" * 46)
+    # ② → ①
+    push_result = None
+    if args.push:
+        if conflicts:
+            print("\n[push] 跳过：先解决上面的冲突")
+        else:
+            print("\n[push ②→①]")
+            push_result = commit_and_push(args.message)
+            print(f"  {push_result[1]}")
+
+    # 三端复核
+    print("\n" + "=" * 48)
+    aligned, ahead, ndiff = status_block(verbose=False)
     if clean:
-        print(f"已一致: {', '.join(clean)}")
+        print(f"\n已一致: {', '.join(clean)}")
     if synced:
         print(f"已同步: {', '.join(synced)}")
     if conflicts:
-        print(f"待处理: {', '.join(conflicts)}（见上方冲突明细）")
-        return 1
-    if not args.apply and (synced or []):
-        print("（以上为 dry-run，未写入）")
-    print("结论：本地技能目录与仓库已全量对齐" if not conflicts else "结论：存在未处理差异")
-    return 0
+        print(f"待处理: {', '.join(conflicts)}")
+    if push_result and push_result[0] == "error":
+        print(f"推送失败: {push_result[1]}")
+
+    ok = (not conflicts) and ndiff == 0 and aligned
+    print("\n结论：" + ("三端已对齐（GitHub = 克隆 = 技能目录）✓" if ok else
+                       "尚未完全对齐，见上方明细"))
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
