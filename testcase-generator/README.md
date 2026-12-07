@@ -21,6 +21,7 @@ English version: [README.en.md](README.en.md)
 - 🧩 **功能点分解**：按页面/模块拆原子功能点，逐点产出测试点（5 维度）
 - 🎯 **四类场景配额**：每个功能点 `1 正向 : ≥3 异常·边界` 且 **≥1 条权限校验**（未登录/无权限/跨角色越权），只测顺利路径直接判场景失衡
 - 📊 **等价类/边界值矩阵（Step 3.5 强制）**：逐字段穷举等价类与边界点，**一行一项**并回指到具体用例；`matrix_lint.py` 拦「边界点 <3 / 未消费等价类 / 编造需求 / `[假设]` 超 30% / 列错位」。它是密度闸门的**唯一燃料**——没有矩阵，补出来的 6 条只是同一件事换说法
+- 🧾 **规则契约（Step 1.5 强制）**：把每条需求规则拆成「一行一条可判定断言」（触发条件 / 可观察结果 / 判定阈值·单位 / 断言类型四槽位），三态判定 **可测 / 需补充 / 不可测**——**不可测的规则不许挂用例**，覆盖率单列"不可算"。为什么需要它：七道闸门全在用例侧，一条范围声明配 10 条结构合格的用例能拿到「预审 14 项全绿 + 评分 100 分」，而真实需求集里 **20% 的规则永远判不了通过/失败**（见 `references/rule_contract.md`）
 - 🔄 **状态模型（Step 3.6 强制 · 仅状态型功能点）**：把「状态 / 事件 / 迁移 / 守卫 / 非法迁移」写成一张表，再由 `state_model.py cover` 数出 **0-switch / 1-switch / 非法尝试** 覆盖率，并列出**没有被任何用例走过的边**。触发判据不命中直接跳过（非状态型 0 成本）。为什么需要它：同样 6 条用例、同样优先级形状，「没有回滚路径」的一组迁移覆盖只有 71%、补齐的一组 100%，而预审 14 项与评分的输出**逐字相同**（见 `references/state_model.md`）
 - 🎯 **优先级模型**：P0–P3 四级统一口径（无 P4）——P0 可行性/概念性测试、P1 主流程必测、P2 显示完整性、P3 美观与兼容；P0 一票否决；占比阈值可在检查点①按项目调整（详见下文「优先级模型」）
 - 🛡️ **质量预审闸门（14 项）**：结构面 10 项（覆盖率 / 方法关联 / 无编造 / 无重复 / 优先级占比 / 预期可判定 / 标题规范与编号唯一 / 场景构成配额 / 孤儿用例）+ 密度面 4 项（**逐需求密度 / 方法一致性 / 需求级场景配额 / 范围性用例**）。注意**第 11 项默认关闭**（`--min-cases-per-rule 0`），需显式开启；第 12/13/14 项默认只告警。**Step 5 模板把四项一律硬写 `block`**——靠默认值跑出来的全绿是假绿
@@ -56,8 +57,9 @@ testcase-generator/
 ├── README.md                # 中文总览（本文件）
 ├── README.en.md             # 英文总览
 ├── LICENSE                  # MIT
-├── references/              # 方法论与规范（24 篇，按下列分层组织，物理上同目录）
-│   ├── analysis_gate.md      # ★分析闸门与硬约束（两阶段 + STOP & ASK + H1–H5）
+├── references/              # 方法论与规范（25 篇，按下列分层组织，物理上同目录）
+│   ├── analysis_gate.md      # ★分析闸门与硬约束（两阶段 + STOP & ASK + H1–H5 + 报告八节含规则可测率）
+│   ├── rule_contract.md      # ★规则契约（Step 1.5 强制中间产物）：四槽位 + 三态 U1–U5 + 三分母
 │   ├── case_design.md        # ★用例编写规范唯一权威：设计原则 + 四字段规范 + 类型转化 + 优先级口径 + 粒度
 │   ├── naming_rules.md       # 命名 7 条强制红线 + 用例编号规范（TC-{模块}-{序号}）
 │   ├── output_format.md      # 10 列 Excel 容器定义 + JSON 字段映射
@@ -79,16 +81,17 @@ testcase-generator/
 │   ├── defect_loop.md        # ★缺陷反哺评审（真实缺陷层）：逃逸缺口 G4 + 缺口分类 + 回填顺序
 │   ├── workflow.md           # 质量保障机制总览（七道闸门 + 一道事后复盘 + 技术加速器）
 │   └── memory_mechanism.md   # 记忆机制
-└── scripts/                 # 可执行脚本（23 个，Python 3.14/3.13）
+└── scripts/                 # 可执行脚本（24 个，Python 3.14/3.13）
     ├── extract_requirements.py  # Step1 抽取需求规则清单
     ├── map_coverage.py          # 用例↔需求规则覆盖映射
     ├── prescreen.py             # 质量预审闸门（14 项）
     ├── matrix_lint.py           # Step3.5 矩阵 lint（边界点/未消费等价类/编造/假设占比/列错位）
+    ├── rule_contract.py         # Step1.5 规则契约（split 拆行 + lint R1–R7 + cover 三分母 + render）
     ├── state_model.py           # Step3.6 状态模型（lint 模型自身 + cover 出 0/1-switch 覆盖 + render 人审表）
     ├── coverage_audit.py        # 覆盖率评审（模块级下钻 + 缺口报告）
     ├── mutation_audit.py        # 强度审计（需求层变异，实验性，默认 warn 不阻断）
     ├── score_testcases.py       # 质量评分
-    ├── to_excel.py              # 导出 15 列 Excel（`--emit-template` 出空白模板；`--with-environment`/`--with-remark`/`--with-defect`/`--with-state` 可叠加至 17 列）
+    ├── to_excel.py              # 导出 15 列 Excel（`--emit-template` 出空白模板；`--with-environment`/`--with-remark`/`--with-defect`/`--with-state`/`--with-contract` 可叠加至 18 列）
     ├── defect_audit.py          # 缺陷反哺评审（逃逸清单/零覆盖模块/缺口回填，默认不阻断）
     ├── selftest_defect.py       # defect_audit 离线自测（17 项断言）
     ├── to_xmind.py              # 导出 XMind
@@ -120,12 +123,15 @@ testcase-generator/
 | 步骤 | 名称 | 产出 |
 |---|---|---|
 | ① | 需求深度分析 | `requirements.json` / `requirement_rules.json` / `requirements.md` + **《测试分析报告》**（🚧 STOP & ASK：确认后才继续） |
-| ② | 功能点分解 | 原子化功能点清单（页面/模块维度） |
+| ①.5 | 规则契约 | `rule_contract.json` + `规则契约.md`（一条规则一行可判定断言；不可测的进《本次不测清单》） |
+| ② | 功能点分解 | 原子化功能点清单（页面/模块维度）——**只对 `measurable` 契约行分解** |
 | ③ | 测试点分析 | 测试点 Markdown（5 维度覆盖 + 四类场景配额） |
 | ④ | 模板确认 | 10 列 Excel 模板 + 命名/优先级口径 |
-| ⑤ | 用例设计 | 结构化用例 JSON（含 `coverage_rule` / `design_method` / `priority`） |
+| ⑤ | 用例设计 | 结构化用例 JSON（含 `coverage_rule` / `design_method` / `priority` / 可选 `state_path`·`contract_id`） |
 | ⑥ | 用例输出 | 10 列 Excel + XMind + 测试报告 + 质量评分 + 可选覆盖率评审报告 |
 | ⑥.5 | 缺陷反哺（可选，版本收尾/接手存量库） | 《缺陷反哺报告》+ 逃逸缺陷清单 + 缺口回填草案（**默认不阻断**） |
+
+> 另有 Step 3.5 等价类/边界值矩阵、Step 3.6 状态模型、Step 5.5 强度闸门三个中间产物，插在对应步骤之间（详见 `SKILL.md`）。
 
 ## 五、Excel 10 列模板
 
@@ -151,6 +157,14 @@ python -m venv venv && venv/Scripts/pip install Pillow openpyxl
 # 1. 抽取需求规则清单
 python scripts/extract_requirements.py path/to/PRD.md -o ./out
 
+# 1b. 规则契约（Step 1.5）：需求规则 → 一行一条可判定断言；不可测的不许挂用例
+python scripts/rule_contract.py split ./out/requirements.json \
+    -o ./out/testpoint/rule_contract.json --prefix VOI --module 设备端-语音
+python scripts/rule_contract.py lint ./out/testpoint/rule_contract.json \
+    --requirements ./out/requirements.json --gate warn
+python scripts/rule_contract.py render ./out/testpoint/rule_contract.json \
+    -o ./out/testpoint/规则契约.md
+
 # 2. 设计用例（人工/AI 产出 test_cases.json，含 coverage_rule 等字段）
 
 # 3. 覆盖映射
@@ -163,6 +177,14 @@ python scripts/prescreen.py ./out/test_cases_mapped.json \
 # 4b. 覆盖率评审：模块级下钻 + 三类缺口（可选；首个参数也可直接传历史用例库 .xlsx）
 python scripts/coverage_audit.py ./out/test_cases_mapped.json ./out/requirements.json \
     -o ./out/覆盖率报告.md
+
+# 4c. 契约覆盖（可选，建了 Step 1.5 契约时）：可测/需补充/不可测三分母
+python scripts/rule_contract.py cover ./out/testpoint/rule_contract.json ./out/test_cases.json \
+    -o ./out/testpoint/契约覆盖报告.md
+
+# 4d. 强度闸门（可选，建了契约时）：变异体从契约行取，untestable 不进分母
+python scripts/mutation_audit.py ./out/test_cases.json ./out/requirements.json \
+    --contract ./out/testpoint/rule_contract.json --mut-gate warn
 
 # 5. 导出 10 列 Excel（需"测试环境/前置条件"分列时加 --with-environment 出 11 列）
 python scripts/to_excel.py ./out/test_cases_final.json -o 测试用例.xlsx [--with-environment]

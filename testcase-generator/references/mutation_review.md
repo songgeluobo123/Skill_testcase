@@ -144,6 +144,10 @@ python scripts/mutation_audit.py test_cases.json requirements.json \
 python scripts/mutation_audit.py test_cases.json requirements.json --explain --rule R-101
 python scripts/mutation_audit.py test_cases.json requirements.json --operators NUM,BND
 python scripts/mutation_audit.py test_cases.json requirements.json --format json -o audit.json
+
+# 建了 Step 1.5 规则契约时：变异体从契约行取，不再从自由文本猜（不加则输出逐字节不变）
+python scripts/mutation_audit.py test_cases.json requirements.json \
+    --contract testpoint/rule_contract.json -o 强度报告.md
 ```
 
 退出码：`0` 放行（`warn`/`off`，或 `p0` 模式下无 P0 不达标）· `1` 阻断 · `2` 输入/参数错误。
@@ -161,6 +165,7 @@ python scripts/mutation_audit.py test_cases.json requirements.json --format json
 | `--match-scope` | `expected` | 杀死判定文本范围 |
 | `--operators` | 全部确定性算子 | 只用指定算子，逗号分隔 |
 | `--semantic` / `--ignore` | 无 | 语义变异体 / 等价白名单 |
+| `--contract` | 无 | **Step 1.5 契约**：按契约行逐行生成变异体；`untestable` 行不进分母，`needs_info` 行单列待确认 |
 
 ---
 
@@ -173,7 +178,7 @@ python scripts/mutation_audit.py test_cases.json requirements.json --format json
 三、弱覆盖规则（得分 < 阈值）
 四、零贡献用例              可补断言 / 可合并
 四·五、映射缺口             能测出错但没挂 coverage_rule 的用例
-五、不可测量规则            抽不出变异体 → 多半是需求本身不可测
+五、不可测量规则            抽不出变异体 → 由 Step 1.5 契约状态解释，不是用例缺陷
 六、结论                    达标与否 + 回填优先级
 ```
 
@@ -187,7 +192,13 @@ python scripts/mutation_audit.py test_cases.json requirements.json --format json
 | 锁定 5 次 / 10 分钟 | 「应提示账号已锁定」 | 「第 4 次输错后应仍停留在登录页且不出现锁定提示」+「锁定后第 9 分钟登录应仍提示已锁定，第 11 分钟应可正常进入」 |
 | 超时 15 分钟 | 「应提示订单已关闭」 | 「提交后第 14 分钟支付应成功；第 16 分钟支付应提示订单已关闭，且库存应恢复为 10」 |
 
-**"不可测量规则"是需求缺陷信号**：规则里既没有数值、也没有边界方向/否定/可观测动作（典型："体验流畅""交互友好"），说明它本身不可测。回推 `analysis_gate.md` 的 H1（禁止假设），先改需求，不要硬写用例。
+**"不可测量规则"是需求缺陷信号，口径改由 Step 1.5 契约解释**：规则里既没有数值、也没有边界方向/否定/可观测动作（典型："体验流畅""交互友好"），说明它本身不可测。以前这一步只能给出一句"补需求结构化后重跑"——**现在"结构化"有了具体产物与格式**：
+
+- `untestable`（U1–U5）→ **不进分母**，也不该有用例；报告里单列"不可算"，验收时从规则集里扣除；
+- `needs_info` → 单列待确认，超时未确认按不可测处理；
+- 用了 `--contract` 时，变异体从契约行取（一行一个），不再出现"1527 字的规则只被 6 个变异体代表"这种百分比；没用则维持原行为。
+
+回推顺序不变：先改需求（`analysis_gate.md` H1 禁止假设 + `rule_contract.md` 三态），再谈补用例。**反过来做只会写出无判别力的用例**——这条在 2026-12-07 的实测里被反证：一条范围声明配 10 条结构合格的用例，预审 14 项全绿、评分 100 分。
 
 ---
 
@@ -230,7 +241,7 @@ python scripts/mutation_audit.py test_cases.json requirements.json --format json
 7. **模板类规则会判零强度，这不是误报**。含 `{速度}` 占位符的话术模板能生成 `TEXT` 变异体，但用例通常只校验"播了没播"而不逐字比对模板字面——说明该规则确实没被逐字验证，属真实缺口。
 8. **`NUM` 的 killer 已支持小数邻域与反证式边界**（`89.8%` 能杀死「90→89」；`未达 3s` 能杀死「3s→2s」），但仍**不认纯语义推断**：用例只写"心率偏高"而不写数值时，任何数值变异体都杀不死它——这属真实缺口，不是误报。
 9. **表格型 / 模板型需求的自动算子命中率低**。「表【优先级 | 内容类型 | 处理原则】」「模板：{阶段名}开始，速度上调至 {速度}」这类需求，自动算子只能抽到占位符字面，与用例的自然语言断言对不上，容易进"不可测量"或"零强度"。
-   - 对策：这类规则改用 `--semantic` 手写语义变异体（如"把下调模板套到上调场景"），不要依赖自动抽取。
+   - 对策：加 `--contract` 让变异体从契约行取（表格已由 `rule_contract.py split` 拆成一条记录一行，每行自带 `threshold` 与 `kind`，算子按 `kind` 选）；或改用 `--semantic` 手写语义变异体（如"把下调模板套到上调场景"），不要依赖对整段文本自动抽取。
 10. **无「用例编号」列的真实库，用 Excel 行号兜底**。键为 `第N行`；若有重名编号则追加 `#2`。这是为了避免 2405 条用例塌成同一个键——塌键会让"一条用例杀死"变成"全部杀死"，得分虚高且零贡献清单失效。
 
 ---

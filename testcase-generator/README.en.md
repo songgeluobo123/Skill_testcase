@@ -21,6 +21,7 @@ Writing test cases by hand hits three recurring problems: **incomplete requireme
 - 🧩 **Function-point decomposition**: break requirements into atomic function points, produce test points per point (5 dimensions)
 - 🎯 **Four-scenario quota**: per function point, `1 positive : ≥3 negative/boundary` and **≥1 permission case** (not logged in / no permission / cross-role escalation); happy-path-only modules are flagged as imbalanced
 - 📊 **Equivalence / boundary matrix (mandatory Step 3.5)**: enumerate each field's equivalence classes and boundary points, **one item per row**, each pointing back to concrete cases; `matrix_lint.py` blocks boundary-point shortage, unconsumed classes, fabricated requirement IDs, `[assumption]` over 30%, and column shift. It is the only fuel for the density gate — without it, "6 cases" just rephrases the same test
+- 🧾 **Rule contract (mandatory Step 1.5)**: split every requirement rule into **one decidable assertion per row** (trigger / observable / threshold·unit / assertion kind), tri-state **measurable / needs-info / untestable** — **untestable rules may not carry cases**, and coverage reports their share as "not computable" instead of folding them in. Why: all seven gates sit on the case side; one scope statement plus 10 structurally valid cases passes **14 prescreen checks and scores 100** while **20% of rules in a real requirement set can never be judged pass/fail** (see `references/rule_contract.md`)
 - 🔄 **State model (mandatory Step 3.6, stateful features only)**: write states / events / transitions / guards / invalid transitions as one table, then `state_model.py cover` counts **0-switch / 1-switch / invalid-attempt** coverage and lists the edges **no case has traversed**. Skipped entirely when the trigger criteria miss (zero cost for non-stateful features). Why: with the same 6 cases and the same priority shape, the set without a rollback path scores 71% transition coverage vs 100% for the completed set — while the 14 prescreen checks and the score output are byte-identical (see `references/state_model.md`)
 - 🎯 **Priority model**: unified P0–P3 scale (no P4) — P0 feasibility/concept testing, P1 main-flow must-test, P2 display completeness, P3 aesthetics & compatibility; P0 is release-blocking; share thresholds are adjustable per project at checkpoint ① (see "Priority model" below)
 - 🛡️ **Quality prescreen gate (14 checks)**: 10 structural checks (coverage / method linkage / no fabrication / no duplication / priority share / expected-result checkability / title & unique ID / scenario-composition quota / orphan cases) + 4 depth checks (**per-requirement density / method-consistency / requirement-level scenario quota / range-case detection**). Note: the density check is **off by default** (`--min-cases-per-rule 0`) and checks 12-14 only warn; **the Step 5 template hard-writes all four to `block`** — a green run on defaults alone is fake green
@@ -55,8 +56,9 @@ testcase-generator/
 ├── README.md                # Chinese documentation
 ├── README.en.md             # English documentation
 ├── LICENSE                  # MIT
-├── references/              # Methodology & specs (24 files; organized by layer below, physically flat)
-│   ├── analysis_gate.md      # ★ analysis gate & hard constraints (two phases + STOP & ASK + H1–H5)
+├── references/              # Methodology & specs (25 files; organized by layer below, physically flat)
+│   ├── analysis_gate.md      # ★ analysis gate & hard constraints (two phases + STOP & ASK + H1–H5 + 8-section report incl. testability rate)
+│   ├── rule_contract.md      # ★ rule contract (mandatory Step 1.5): 4 slots + tri-state U1–U5 + three denominators
 │   ├── case_design.md        # ★ sole authority for case authoring: design principles + 4-field spec + type mapping + priority + granularity
 │   ├── naming_rules.md       # 7 hard naming red-lines + case-ID convention (TC-{module}-{seq})
 │   ├── output_format.md      # 10-column Excel container definition + JSON field mapping
@@ -78,11 +80,12 @@ testcase-generator/
 │   ├── defect_loop.md        # ★Defect loop (real-defect layer): escape gap G4 + gap classes + backfill order
 │   ├── workflow.md           # Quality-assurance overview (seven gates + one retrospective + accelerators)
 │   └── memory_mechanism.md   # Memory mechanism
-└── scripts/                 # Executable scripts (23, Python 3.13/3.14)
+└── scripts/                 # Executable scripts (24, Python 3.13/3.14)
     ├── extract_requirements.py  # Step1 extract requirement rule list
     ├── map_coverage.py          # Case ↔ requirement coverage mapping
     ├── prescreen.py             # Quality prescreen gate (14 checks)
     ├── matrix_lint.py           # Step 3.5 matrix lint (boundary count / unconsumed classes / column shift)
+    ├── rule_contract.py         # Step 1.5 rule contract (split + lint R1–R7 + cover three denominators + render)
     ├── state_model.py           # Step 3.6 state model (lint the model + cover 0/1-switch + render review table)
     ├── coverage_audit.py        # Coverage audit (module drill-down + gap report)
     ├── mutation_audit.py        # Strength audit (requirement-level mutation, experimental, warn by default)
@@ -119,7 +122,8 @@ testcase-generator/
 | Step | Name | Artifact |
 |---|---|---|
 | ① | Requirement deep analysis | `requirements.json` / `requirement_rules.json` / `requirements.md` + **Test Analysis Report** (🚧 STOP & ASK: continue only after confirmation) |
-| ② | Function-point decomposition | Atomic function-point list (page/module dimension) |
+| ①.5 | Rule contract | `rule_contract.json` + human-review Markdown (one decidable assertion per row; untestable ones go to the "not tested" list) |
+| ② | Function-point decomposition | Atomic function-point list (page/module dimension) — **only for `measurable` contract rows** |
 | ③ | Test-point analysis | Test-point Markdown (5-dimension coverage + four-scenario quota) |
 | ④ | Template confirmation | 10-column Excel template + naming/priority convention |
 | ⑤ | Case design | Structured case JSON (`coverage_rule` / `design_method` / `priority`) |
@@ -150,6 +154,14 @@ python -m venv venv && venv/Scripts/pip install Pillow openpyxl
 # 1. extract requirement rule list
 python scripts/extract_requirements.py path/to/PRD.md -o ./out
 
+# 1b. rule contract (Step 1.5): rules → one decidable assertion per row; untestable ones carry no cases
+python scripts/rule_contract.py split ./out/requirements.json \
+    -o ./out/testpoint/rule_contract.json --prefix VOI --module device-voice
+python scripts/rule_contract.py lint ./out/testpoint/rule_contract.json \
+    --requirements ./out/requirements.json --gate warn
+python scripts/rule_contract.py render ./out/testpoint/rule_contract.json \
+    -o ./out/testpoint/rule-contract.md
+
 # 2. design cases (produce test_cases.json with coverage_rule etc.)
 
 # 3. coverage mapping
@@ -162,6 +174,14 @@ python scripts/prescreen.py ./out/test_cases_mapped.json \
 # 4b. coverage audit: module drill-down + three gap types (optional; first arg may be an .xlsx library)
 python scripts/coverage_audit.py ./out/test_cases_mapped.json ./out/requirements.json \
     -o ./out/coverage-report.md
+
+# 4c. contract coverage (optional, when a Step 1.5 contract exists): measurable / needs-info / untestable
+python scripts/rule_contract.py cover ./out/testpoint/rule_contract.json ./out/test_cases.json \
+    -o ./out/testpoint/contract-coverage.md
+
+# 4d. strength gate with contract (mutants per contract row; untestable rows stay out of the denominator)
+python scripts/mutation_audit.py ./out/test_cases.json ./out/requirements.json \
+    --contract ./out/testpoint/rule_contract.json --mut-gate warn
 
 # 5. export 10-column Excel
 python scripts/to_excel.py ./out/test_cases_final.json -o cases.xlsx

@@ -58,6 +58,9 @@ WIDTH_DEFECT = 28
 # 状态迁移（--with-state 才追加，**默认不加**：15 列是老大定的，表头要逐字节稳定）
 COLUMN_STATE = "状态迁移"
 WIDTH_STATE = 30
+# 契约 ID（--with-contract 才追加，同样默认不加）：这条用例依据 Step 1.5 的哪一行契约
+COLUMN_CONTRACT = "契约ID"
+WIDTH_CONTRACT = 16
 
 # ---------- 旧 10 列（--legacy 兼容既有项目约定） ----------
 LEGACY_COLUMNS = ["用例编号", "测试模块", "用例名称", "优先级", "测试类型", "前置条件",
@@ -161,6 +164,19 @@ def state_to_str(v):
     return str(v)
 
 
+def contract_to_str(v):
+    """契约 ID：'RC-VOI-01' 或 ['RC-VOI-01','RC-VOI-02'] → 逗号分隔。
+
+    只做原样呈现，**不做任何文本推断**：没有 contract_id 就留空（= 未回指），
+    绝不从标题/预期里"猜"一条契约出来——猜出来的覆盖是假覆盖。
+    """
+    if not v:
+        return ""
+    if isinstance(v, (list, tuple)):
+        return "、".join(str(x).strip() for x in v if str(x).strip())
+    return str(v)
+
+
 def case_row15(c, seq, split=True):
     """15 列行：顶级功能模块/设备型号/APP版本类型/实际结果为新增位，缺省规则见文件头。"""
     cid = c.get("id") or f"TC-{seq:03d}"
@@ -225,13 +241,15 @@ def _set_widths(ws, widths):
 
 
 def build_workbook(cases, legacy=False, with_env=False, with_remark=False,
-                   with_defect=False, split=True, with_state=False):
+                   with_defect=False, split=True, with_state=False, with_contract=False):
     wb = Workbook()
     ws = wb.active
     ws.title = "功能测试用例"
     # 追加列一律排在最后：--with-state 不能让已有的「关联缺陷」列位置发生位移
-    tail_cols = ([COLUMN_DEFECT] if with_defect else []) + ([COLUMN_STATE] if with_state else [])
-    tail_w = ([WIDTH_DEFECT] if with_defect else []) + ([WIDTH_STATE] if with_state else [])
+    tail_cols = (([COLUMN_DEFECT] if with_defect else []) + ([COLUMN_STATE] if with_state else [])
+                 + ([COLUMN_CONTRACT] if with_contract else []))
+    tail_w = (([WIDTH_DEFECT] if with_defect else []) + ([WIDTH_STATE] if with_state else [])
+              + ([WIDTH_CONTRACT] if with_contract else []))
     if legacy:
         cols = ((LEGACY_WITH_ENV if with_env else LEGACY_COLUMNS)
                 + ([("备注")] if with_remark else []) + tail_cols)
@@ -243,6 +261,8 @@ def build_workbook(cases, legacy=False, with_env=False, with_remark=False,
             row = case_row_legacy(c, i, with_env, with_remark, with_defect, split)
             if with_state:
                 row = row + [state_to_str(c.get("state_path"))]
+            if with_contract:
+                row = row + [contract_to_str(c.get("contract_id") or c.get("rule_contract"))]
             ws.append(row)
         _set_widths(ws, widths)
     else:
@@ -256,6 +276,8 @@ def build_workbook(cases, legacy=False, with_env=False, with_remark=False,
                 row = row + [defect_to_str(c.get("defect"))]
             if with_state:
                 row = row + [state_to_str(c.get("state_path"))]
+            if with_contract:
+                row = row + [contract_to_str(c.get("contract_id") or c.get("rule_contract"))]
             ws.append(row)
         _set_widths(ws, widths)
     for row in ws.iter_rows(min_row=2):
@@ -288,6 +310,11 @@ def main():
                          "「1.甲2.乙」拆成多行；v1.12.2 起为默认）")
     ap.add_argument("--with-rtm", metavar="REQUIREMENTS",
                     help="在第二个 sheet 追加「需求追溯」矩阵（需 requirements.json）")
+    ap.add_argument("--with-contract", nargs="?", const="", default=None,
+                    metavar="RULE_CONTRACT",
+                    help="追加「契约ID」列（Step 1.5 的 contract_id，可回指多个）。"
+                         "给路径时会顺带校验用例引用的契约 ID 是否存在；"
+                         "**不加则列数与表头与旧版完全一致**")
     args = ap.parse_args()
 
     if not HAS_OPENPYXL:
@@ -311,11 +338,13 @@ def main():
             cols = ((LEGACY_WITH_ENV if args.with_environment else LEGACY_COLUMNS)
                     + ([("备注")] if args.with_remark else [])
                     + ([COLUMN_DEFECT] if args.with_defect else [])
-                    + ([COLUMN_STATE] if args.with_state else []))
+                    + ([COLUMN_STATE] if args.with_state else [])
+                    + ([COLUMN_CONTRACT] if args.with_contract is not None else []))
             widths = ((LEGACY_WIDTHS_ENV if args.with_environment else LEGACY_WIDTHS)
                       + ([WIDTH_REMARK] if args.with_remark else [])
                       + ([WIDTH_DEFECT] if args.with_defect else [])
-                      + ([WIDTH_STATE] if args.with_state else []))
+                      + ([WIDTH_STATE] if args.with_state else [])
+                      + ([WIDTH_CONTRACT] if args.with_contract is not None else []))
             sample = ["TC-001", "示例模块", "正确密码登录", "P1", "功能测试"]
             if args.with_environment:
                 sample += ["1.手机连接可用网络\n2.滑板车设备上电"]
@@ -329,11 +358,15 @@ def main():
                 sample += ["BUG-1234567（已修复）"]
             if args.with_state:
                 sample += ["T1→T2→T5"]
+            if args.with_contract is not None:
+                sample += ["RC-VOI-01"]
         else:
             cols = (COLUMNS + ([COLUMN_DEFECT] if args.with_defect else [])
-                    + ([COLUMN_STATE] if args.with_state else []))
+                    + ([COLUMN_STATE] if args.with_state else [])
+                    + ([COLUMN_CONTRACT] if args.with_contract is not None else []))
             widths = (WIDTHS + ([WIDTH_DEFECT] if args.with_defect else [])
-                      + ([WIDTH_STATE] if args.with_state else []))
+                      + ([WIDTH_STATE] if args.with_state else [])
+                      + ([WIDTH_CONTRACT] if args.with_contract is not None else []))
             sample = ["TC-001", "APP", "APP-启动", "公共", "点击图标能正常进入启动界面",
                       "P1", "界面交互测试", "国内版本, 国外版本",
                       "1.手机连接可用网络", "1. App 已安装",
@@ -343,6 +376,8 @@ def main():
                 sample += ["BUG-1234567（已修复）"]
             if args.with_state:
                 sample += ["T1→T2→T5"]
+            if args.with_contract is not None:
+                sample += ["RC-VOI-01"]
         ws.append(cols)
         from openpyxl.styles import Font, PatternFill, Alignment
         _fill = PatternFill("solid", fgColor="305496")
@@ -373,7 +408,31 @@ def main():
 
     wb = build_workbook(cases, legacy=legacy, with_env=args.with_environment,
                         with_remark=args.with_remark, with_defect=args.with_defect,
-                        split=not args.no_split_steps, with_state=args.with_state)
+                        split=not args.no_split_steps, with_state=args.with_state,
+                        with_contract=bool(args.with_contract is not None))
+    if args.with_contract:
+        # 给了路径就顺带校验：用例引用的契约 ID 是否真的存在。
+        # 编造编号把矩阵填满，比留空更危险——留空只是缺，编造是假。
+        try:
+            import json as _json
+            with open(args.with_contract, encoding="utf-8") as _f:
+                _c = _json.load(_f)
+            known = {str(r.get("id") or "").strip() for r in (_c.get("rows") or [])}
+            used = set()
+            for c in cases:
+                v = c.get("contract_id") or c.get("rule_contract")
+                if isinstance(v, (list, tuple)):
+                    used.update(str(x).strip() for x in v if str(x).strip())
+                elif v:
+                    used.update(x for x in str(v).replace("，", ",").split(",") if x.strip())
+            ghost = sorted(used - known)
+            if ghost:
+                print(f"[警告] 以下契约 ID 在契约文件里不存在（疑似编造）: {ghost[:10]}",
+                      file=sys.stderr)
+            elif used:
+                print(f"[✓] 契约回指校验通过（{len(used)} 个 ID 全部存在于契约中）")
+        except Exception as e:
+            print(f"[警告] 契约校验跳过（{e}）", file=sys.stderr)
     if args.with_rtm:
         try:
             import coverage_audit
@@ -389,10 +448,12 @@ def main():
     if legacy:
         ncol = (len(LEGACY_COLUMNS) + (1 if args.with_environment else 0)
                 + (1 if args.with_remark else 0) + (1 if args.with_defect else 0)
-                + (1 if args.with_state else 0))
+                + (1 if args.with_state else 0)
+                + (1 if args.with_contract is not None else 0))
     else:
         ncol = (len(COLUMNS) + (1 if args.with_defect else 0)
-                + (1 if args.with_state else 0))
+                + (1 if args.with_state else 0)
+                + (1 if args.with_contract is not None else 0))
     print(f"[✓] 已生成 Excel: {args.output}（{len(cases)} 条用例，{ncol} 列）")
     return 0
 

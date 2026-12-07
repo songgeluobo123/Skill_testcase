@@ -236,6 +236,83 @@ def _mid(rid, op, seq):
     return f"M-{safe}-{op}-{seq}"
 
 
+def load_contract(path):
+    """读 Step 1.5 规则契约（rule_contract.json）。只读，不改契约文件。"""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict) or not isinstance(data.get("rows"), list):
+        raise ValueError("规则契约需为对象且含 'rows' 数组")
+    return data
+
+
+def apply_contract(rules, contract, max_per_rule=DEFAULT_MAX_PER_RULE):
+    """按契约改写"要评审哪些规则、每段文本生成多少变异体"。
+
+    只做两件事，**都不改 requirements.json**：
+
+      1. 全行都 `untestable` 的规则 → 从规则集剔除。它们本来就判不了通过/失败，
+         留在分母里只会让全局得分凭空变差（"不知道"被印成一个数）。
+      2. 有可测/需补充行的规则 → 每行一段文本（含 threshold），逐行生成变异体。
+         这样 R-011 那种"1527 字 / 102 段只抽到 6 个变异体"的规则，才第一次有了
+         跟自己行数相称的分母。
+
+    返回 (rules2, seg_map, info)。
+    """
+    by_rule = {}
+    for r in contract.get("rows") or []:
+        if not isinstance(r, dict):
+            continue
+        by_rule.setdefault(str(r.get("rule") or "").strip(), []).append(r)
+
+    out, dropped, seg_map = [], [], {}
+    for r in rules:
+        rid = str(r.get("id") or "").strip()
+        rows = by_rule.get(rid)
+        if not rows:
+            out.append(r)                      # 契约没覆盖这条规则 → 保持原样
+            continue
+        usable = [x for x in rows if str(x.get("status") or "").strip() in
+                  ("measurable", "needs_info")]
+        unts = [x for x in rows if str(x.get("status") or "").strip() == "untestable"]
+        if not usable:
+            dropped.append({
+                "id": rid,
+                "rows": len(rows),
+                "reason": str((unts[0].get("reason") if unts else "") or "")[:80],
+            })
+            continue
+
+        segs = []
+        for x in usable:
+            parts = [str(x.get("text") or "").strip()]
+            for k in ("trigger", "threshold"):
+                v = str(x.get(k) or "").strip()
+                if v and v not in parts[0]:
+                    parts.append(v)
+            segs.append({
+                "text": " ｜ ".join([p for p in parts if p]),
+                "row": str(x.get("id") or ""),
+                "status": str(x.get("status") or "").strip(),
+                "kind": list(x.get("kind") or []),
+            })
+        if len(segs) > 1 or len(rows) > 1:
+            seg_map[rid] = segs
+            rr = dict(r)
+            rr["_orig_text"] = r.get("text", "")
+            rr["text"] = "；".join(x["text"] for x in segs)   # 仅用于报告展示
+            out.append(rr)
+        else:
+            out.append(r)
+
+    info = {
+        "contract": contract.get("version") or "",
+        "rows": len(contract.get("rows") or []),
+        "dropped": dropped,
+        "expanded": {k: len(v) for k, v in seg_map.items()},
+    }
+    return out, seg_map, info
+
+
 def _unit_pat(unit):
     """单位匹配：中文单位允许同时匹配常见英文写法（秒/s、毫秒/ms、分钟/min）。"""
     alias = {"秒": "s", "分钟": "min", "毫秒": "ms", "小时": "h"}.get(unit)
@@ -516,15 +593,29 @@ def build_entries(cases):
 def audit(cases, rules, max_per_rule=DEFAULT_MAX_PER_RULE, semantic=None,
           ignore_ids=None, scope="expected", p0_mut_min=DEFAULT_P0_MUT_MIN,
           mut_min=DEFAULT_MUT_MIN, rule_floor_block=0.0, rule_filter=None,
-          operators=None, min_mutants_for_zero=DEFAULT_MIN_MUTANTS_FOR_ZERO):
+          operators=None, min_mutants_for_zero=DEFAULT_MIN_MUTANTS_FOR_ZERO,
+          contract_rows=None):
     ignore_ids = set(ignore_ids or [])
     rule_by_id = {r["id"]: r for r in rules}
     rules_used = [r for r in rules if not rule_filter or r["id"] in rule_filter]
 
-    # 1) 生成变异体
+    # 1) 生成变异体（有契约时逐契约行生成，见 apply_contract）
     mutants = []
     for r in rules_used:
-        mutants.extend(gen_mutants_for_rule(r, max_per_rule, operators))
+        segs = (contract_rows or {}).get(r["id"])
+        if not segs:
+            mutants.extend(gen_mutants_for_rule(r, max_per_rule, operators))
+            continue
+        for i, sg in enumerate(segs):
+            sub = dict(r)
+            # 虚拟 id 只用于保证 mid 唯一；生成后把 rule_id 归回源规则，
+            # 这样用例的 coverage_rule 关联不受影响。
+            sub["id"] = "%s#%d" % (r["id"], i + 1)
+            sub["text"] = sg.get("text", "")
+            for m in gen_mutants_for_rule(sub, max_per_rule, operators):
+                m["rule_id"] = r["id"]
+                m["contract_row"] = sg.get("row", "")
+                mutants.append(m)
     if semantic:
         mutants = merge_semantic(mutants, semantic, set(rule_by_id))
 
@@ -820,6 +911,33 @@ def render_markdown(res, cases_path, reqs_path, scope="expected"):
         a("")
         a("")
 
+    if res.get("contract"):
+        c = res["contract"]
+        a("## 五·五、契约口径（`--contract`）")
+        a("")
+        a(f"> 本次变异体从 **Step 1.5 规则契约**（{c['rows']} 行）生成：每行独立计量，"
+          f"`untestable` 行不进分母。契约版本 `{c.get('contract') or '—'}`。")
+        a("> 契约行自带 `threshold` 与 `kind`，所以不再出现「一条 1527 字的规则只被 6 个变异体代表」"
+          "这种没有解释力的百分比。")
+        a("")
+        if c.get("dropped"):
+            a(f"**不进分母的不可测规则（{len(c['dropped'])} 条）**——它们本来就判不了通过/失败，"
+              "留在分母里只会让得分凭空变差：")
+            a("")
+            a("| 规则 | 契约行 | 理由 |")
+            a("|---|---|---|")
+            for x in c["dropped"]:
+                a(f"| {x['id']} | {x['rows']} | {x['reason'].replace('|', '/')} |")
+            a("")
+        if c.get("expanded"):
+            a("**按契约行展开的规则**（变异体从每行取，不再从整段文本猜）：")
+            a("")
+            a("| 规则 | 契约行数 |")
+            a("|---|---|")
+            for k, v in sorted(c["expanded"].items()):
+                a(f"| {k} | {v} |")
+            a("")
+
     a("## 六、结论")
     a("")
     if res["pass"]:
@@ -888,6 +1006,9 @@ def main():
     ap.add_argument("--operators", metavar="LIST",
                     help="只用指定算子，逗号分隔（如 NUM,BND,NEG）；默认全部确定性算子")
     ap.add_argument("--explain", action="store_true", help="逐条打印变异体 pattern 与命中用例")
+    ap.add_argument("--contract", metavar="PATH",
+                    help="Step 1.5 规则契约 rule_contract.json（opt-in）：逐契约行生成变异体，"
+                         "untestable 行不进分母；**不加则输出与旧版逐字节一致**")
     args = ap.parse_args()
 
     try:
@@ -903,6 +1024,18 @@ def main():
         print("[错误] 未解析到任何需求规则", file=sys.stderr)
         return 2
 
+    contract_rows, contract_info = None, None
+    if args.contract:
+        try:
+            rules, contract_rows, contract_info = apply_contract(rules, load_contract(args.contract))
+        except Exception as e:
+            print(f"[错误] 读取规则契约失败: {e}", file=sys.stderr)
+            return 2
+        if not rules:
+            print("[错误] 按契约过滤后没有可测规则（全部 untestable）——先补需求，再来评审用例",
+                  file=sys.stderr)
+            return 2
+
     ignore_ids = []
     for it in load_json_optional(args.ignore, "等价变异体白名单"):
         ignore_ids.append(it if isinstance(it, str) else it.get("mid"))
@@ -917,7 +1050,10 @@ def main():
                 p0_mut_min=args.p0_mut_min, mut_min=args.mut_min,
                 rule_floor_block=args.rule_floor_block,
                 rule_filter=set(args.rule) if args.rule else None,
-                operators=ops, min_mutants_for_zero=args.min_mutants_for_zero)
+                operators=ops, min_mutants_for_zero=args.min_mutants_for_zero,
+                contract_rows=contract_rows)
+    if contract_info is not None:
+        res["contract"] = contract_info
 
     if args.explain:
         print("=" * 78)
