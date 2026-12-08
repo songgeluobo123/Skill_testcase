@@ -260,19 +260,102 @@ def table_header(text):
 
 
 def _slot_by_header(header):
-    """按表头关键词决定这一列喂给哪个槽位。表头认不出就按内容猜。"""
+    """按表头关键词决定这一列喂给哪个槽位。表头认不出就按内容猜。
+
+    词表在 2026-12-08 补过一轮：原先只认「内容/文案/模板/播报/预期/结果」，
+    真实需求里的「处理原则」「是否播」「处理」「模板规则」「冲突处理规则」
+    全落到 other，于是"明明写清了播/不播"的记录被算成缺 observe。
+    """
     h = header or ""
-    if re.search(r"触发|条件|场景|节点|时机|前置|事件", h):
-        return "trigger"
     if re.search(r"优先级|级别|优先", h):
         return "priority"
-    if re.search(r"内容|文案|模板|播报|预期|结果|表现|现象", h):
+    # 编号/序号列是**元数据**：R-025 的「P0-HR1」里的 1 曾被当成阈值，
+    # 让"心率异常"这种没有阈值的行凭空长出 threshold。
+    if re.search(r"编号|序号|编码|ID|\bid\b", h):
+        return "meta"
+    if re.search(r"触发|条件|场景|节点|时机|前置|事件|对象|类型|分类|变化|参数|取值|指标", h):
+        return "trigger"
+    # 「处理原则 / 处理 / 冲突处理规则 / 模板规则」写的是**决策结果**（立即播报、
+    # 可延迟可取消、合并、静默），是可观察落点，不是阈值。
+    # 注意：**不能把"规则"单独放进 observe** ——「业务规则（产品负责）」是规则主体，
+    # 不是文案；放进来会让 R-035 整表把研发列当触发、产品列当断言，槽位整体错位。
+    if re.search(r"内容|文案|模板|播报|预期|结果|表现|现象|处理|原则|冲突|结论", h):
         return "observe"
+    # 「是否必须播 / 是否播 / 必播」→ 先记必要属性；值若是"提前3s播"这类
+    # 具体动作，调用方会把它改判成 observe（见 _cell_slot）。
+    if re.search(r"是否|必须|需要|必播|必要", h):
+        return "necessary"
     if re.search(r"阈值|值|单位|限制|时长|频率|数值", h):
         return "threshold"
-    if re.search(r"是否|必须|需要|必播", h):
-        return "necessary"
     return "other"
+
+
+# 「必要属性」列的取值只有这些词时，才真的是属性；否则它是动作断言
+BARE_DECISION_RE = re.compile(r"^(是|否|无|有|必须|可选|视[^，,。；;]{0,10})$")
+
+
+def _cell_slot(header, cell):
+    """列头 + 单元格取值一起判槽位（比只看列头准）。"""
+    key = _slot_by_header(header)
+    if key == "necessary" and not BARE_DECISION_RE.match(ss(cell)):
+        # 「是否播 = 提前3s播 / 不播 / 合并成一次」是结果，不是属性
+        return "observe"
+    return key
+
+
+def _table_records(body, n):
+    """按**列号**切表格记录，而不是单纯按分号切。
+
+    坑（2026-12-08 实测）：单元格内部本身就含「；」——R-011 的触发条件列写的是
+    "Δ速度取max(1.0 km/h, 8%×当前值)；变化后维持≥5s才播；提前3s播"，
+    单纯按「；」切会把一条 6 列记录切成 1–5 格碎片，R-011 的 15 条记录被算成 22 行。
+
+    做法：先分号切段、再竖线切 token，然后**按列号归位**——
+      · rel='|'  → 换列
+      · rel='；' 且当前列 == 最后一列 → 记录结束
+      · rel='；' 且当前列 < 最后一列 → 该格内的续文，拼回本列
+    末尾不足列数的残余（如 R-031 的「模板B：…」）拼回上一条的最后一格。
+    """
+    if not n or n <= 0:
+        return [[ss(x)] for x in SEG_SPLIT_RE.split(body) if ss(x)]
+
+    body = re.sub(r"^[\s：:]+", "", body)      # 表头「】：」后面的冒号不进正文
+    toks = []          # [(文本, 与前一个 token 的分隔符)]
+    for seg in SEG_SPLIT_RE.split(body):
+        if not ss(seg):
+            continue
+        parts = seg.split("|")
+        for k, p in enumerate(parts):
+            p = ss(p)
+            if not p:
+                continue
+            sep = None if not toks else ("；" if k == 0 else "|")
+            toks.append((p, sep))
+
+    recs, cur, col = [], [], -1
+    for text, sep in toks:
+        if not cur:
+            cur, col = [text], 0
+            continue
+        if sep == "|":
+            if col + 1 < n:
+                col += 1
+                cur.append(text)
+            else:
+                # 实际列数比表头多：并进最后一格，宁可多留原文也不丢字
+                cur[-1] = cur[-1] + " | " + text
+        elif col >= n - 1:
+            recs.append(cur)
+            cur, col = [text], 0
+        else:
+            cur[col] = cur[col] + "；" + text
+    if cur:
+        recs.append(cur)
+
+    if len(recs) > 1 and len(recs[-1]) < n:
+        tail = recs.pop()
+        recs[-1][-1] = recs[-1][-1] + "；" + " | ".join(tail)
+    return recs
 
 
 def split_segments(text):
@@ -290,16 +373,15 @@ def split_segments(text):
         headers = table_header(raw)
         m = TABLE_HEAD_RE.search(raw)
         body = raw[m.end():] if m else raw
-        recs = [x for x in SEG_SPLIT_RE.split(body) if ss(x)]
+        recs = _table_records(body, len(headers))
         rows = []
-        for rec in recs:
-            cells = [c.strip() for c in rec.split("|")]
+        for cells in recs:
             slots = {}
             eval_cells = []
             for i, cell in enumerate(cells):
                 if not ss(cell):
                     continue
-                key = _slot_by_header(headers[i]) if i < len(headers) else "other"
+                key = _cell_slot(headers[i], cell) if i < len(headers) else "other"
                 if key == "other":
                     # 表头认不出：按内容兜底——有值有落点的当 observe，其余按位置
                     if has_value(cell) and any(n in cell for n in OBSERVE_NOUNS):
@@ -312,6 +394,13 @@ def split_segments(text):
                 # 否则 "P0" 里的 0 会被 NUM_RE 当成一个数值，把"处理原则"行误判成可测。
                 if key == "priority":
                     slots["priority"] = (ss(slots.get("priority")) + " " + cell).strip()
+                    continue
+                if key == "meta":
+                    # 编号/序号：既不进槽位也不进判定文本
+                    continue
+                # 「是否必须播 = 是/否」是属性不是断言，同样不进判定文本
+                if key == "necessary":
+                    slots["necessary"] = cell
                     continue
                 eval_cells.append(cell)
                 if key in ("trigger", "observe", "threshold"):
@@ -347,11 +436,30 @@ def extract_slots(seg, slots=None):
         first = re.split(r"[，,]", seg_text)[0]
         if any(c in seg_text for c in TRIGGER_CUES):
             s["trigger"] = first.strip()
+        elif "→" in seg_text or "->" in seg_text:
+            # 决策树：「条件 → 结论」的**条件侧**就是触发条件，
+            # 哪怕它写成了陈述句（"冷却/冲突检查（20s…）→ 冲突则取消"）。
+            head = ss(re.split(r"→|->", seg_text)[0]).strip("　 ，,。；;")
+            if head:
+                s["trigger"] = head
+        elif "？" in seg_text or "?" in seg_text:
+            # 疑问句式条件："20s 内是否已有同类播报？" —— 问号前就是条件
+            head = ss(re.split(r"[？?]", seg_text)[0]).strip("　 ，,。；;")
+            if head:
+                s["trigger"] = head
 
     if not s.get("observe"):
-        hits = [n for n in OBSERVE_NOUNS if n in seg_text]
-        if hits:
-            s["observe"] = "、".join(hits[:3])
+        # 决策树句式「条件 → 结论」：箭头**后面**的结论才是可观察结果。
+        # R-016–R-023 六条都栽在这里——"否 → 不播"里的"不播"是断言，前半句只是条件。
+        tail = ""
+        if "→" in seg_text or "->" in seg_text:
+            tail = ss(re.split(r"→|->", seg_text)[-1]).strip("　 ，,。；;")
+        if tail and len(tail) <= 30:
+            s["observe"] = tail
+        else:
+            hits = [n for n in OBSERVE_NOUNS if n in seg_text]
+            if hits:
+                s["observe"] = "、".join(hits[:3])
 
     if not s.get("threshold"):
         q = QUOTE_RE.search(seg_text)

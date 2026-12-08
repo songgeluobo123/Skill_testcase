@@ -198,6 +198,65 @@ add("split 表格标记 parent_table", all(r.get("parent_table") for r in CON_T[
 add("split 表格记录带优先级时不把 P0 当数值",
     all("P0" not in str(r.get("threshold") or "") for r in CON_T["rows"]))
 
+# B0. 表格型脏数据（2026-12-08 修的四个真坑，此前 0 覆盖）
+#   · 单元格内含「；」→ 一条记录被切成碎片（R-011 15 条算成 22 行）
+#   · 「是否播 = 提前3s播」是结果不是属性 → 曾判成缺 observe
+#   · 编号列「P0-HR1」里的 1 曾混进 threshold
+#   · 决策树「条件 → 结论」：条件侧没进 trigger、"→ 不播"没进 observe
+DIRTY = [
+    {"id": "R-DRT-01", "module": "设备端-语音", "section": "5", "source_line": 70,
+     "text": "表【训练节点 | 触发条件 | 优先级 | 播报内容 | 冲突处理规则 | 是否必须播】："
+             "速度上调 | Δ取max(1.0 km/h, 8%×当前值)；变化后维持≥5s才播；提前3s播 | P1 | "
+             "中文\"准备加速，跟上节奏。\" | 优先于阶段解释 | 是；"
+             "训练进度过半 | 已完成 50%，只触发一次 | P4 | 中文\"已完成一半。\" | 可延迟或取消 | 否"},
+    {"id": "R-DRT-02", "module": "设备端-语音", "section": "5", "source_line": 80,
+     "text": "表【场景 | 是否播】：8 → 10 km/h（持续30s） | 提前3s播；8 → 8.3 km/h | 不播"},
+    {"id": "R-DRT-03", "module": "设备端-语音", "section": "5", "source_line": 90,
+     "text": "表【编号 | 触发条件 | 说明】：P0-HR1 | HR ≥ 95% HRmax，持续 ≥ 10s | 接近理论最大心率"},
+    {"id": "R-DRT-04", "module": "设备端-语音", "section": "6", "source_line": 95,
+     "text": "冷却/冲突检查（20s、5s内多参数合并）→ 冲突则延迟/合并/取消"},
+    {"id": "R-DRT-05", "module": "设备端-语音", "section": "6", "source_line": 96,
+     "text": "20s 内是否已有同类播报？是 → 延迟 / 合并 / 取消"},
+    {"id": "R-DRT-06", "module": "设备端-语音", "section": "7", "source_line": 99,
+     "text": "表【系统事件类型 | 处理 | 模板规则】：安全事件 | 系统优先，课程文案取消 | 无；"
+             "参数变化 | 可拼接 | 模板A：课程文案 + 参数变化；模板B：课程文案 + 阶段切换"},
+]
+DIRTY_PATH = w("req_dirty.json", DIRTY)
+OUT_D = os.path.join(TMP, "rc_dirty.json")
+run("split", DIRTY_PATH, "-o", OUT_D, "--prefix", "DRT")
+CON_D = json.load(open(OUT_D, encoding="utf-8")) if os.path.isfile(OUT_D) else {"rows": []}
+DBY = {}
+for _r in CON_D.get("rows", []):
+    DBY.setdefault(_r.get("rule"), []).append(_r)
+
+
+def drow(rid, i=0):
+    return (DBY.get(rid) or [{}])[i]
+
+
+add("表格内分号不切碎记录（6 列表 2 条记录 = 2 行）", len(DBY.get("R-DRT-01", [])) == 2)
+add("单元格内分号内容不丢（'变化后维持≥5s才播' 留在 trigger）",
+    "变化后维持" in str(drow("R-DRT-01").get("trigger")))
+add("播报内容列进 observe 而不是 trigger",
+    "准备加速" in str(drow("R-DRT-01").get("observe")))
+add("优先级列仍只进 priority（P1 不进阈值）",
+    drow("R-DRT-01").get("priority") == "P1"
+    and "P1" not in str(drow("R-DRT-01").get("threshold") or ""))
+add("「是否播 = 提前3s播」判 observe（结果不是属性）",
+    "提前3s播" in str(drow("R-DRT-02").get("observe")))
+add("编号列 P0-HR1 的 1 不进 threshold",
+    "HR1" not in str(drow("R-DRT-03").get("threshold") or ""))
+add("决策树箭头前的条件进 trigger",
+    "冷却" in str(drow("R-DRT-04").get("trigger")))
+add("疑问句式条件进 trigger",
+    "是否已有同类播报" in str(drow("R-DRT-05").get("trigger")))
+add("箭头后的结论进 observe",
+    "延迟" in str(drow("R-DRT-04").get("observe")))
+add("尾部残余记录并入上一条最后一格（模板A/模板B 同格，不另起一行）",
+    len(DBY.get("R-DRT-06", [])) == 2
+    and "模板B" in str(drow("R-DRT-06", 1).get("observe"))
+    and "模板A" in str(drow("R-DRT-06", 1).get("observe")))
+
 # B. 三态：U1–U5
 add("U1 范围声明 → untestable", st("R-VOI-01") and all(s == "untestable" for s in st("R-VOI-01")))
 add("U1 的理由以 U1 开头",
