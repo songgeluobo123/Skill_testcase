@@ -61,6 +61,11 @@ WIDTH_STATE = 30
 # 契约 ID（--with-contract 才追加，同样默认不加）：这条用例依据 Step 1.5 的哪一行契约
 COLUMN_CONTRACT = "契约ID"
 WIDTH_CONTRACT = 16
+# 组合标注（--with-combo 才追加）：这条用例落在 Step 3.7 组合矩阵的哪个因子组合上。
+# 为什么值得单独一列：覆盖率报告说"某个因子对没覆盖"，评审第一个问题必然是
+# "哪条用例该覆盖它"——没有这一列，只能回查 JSON；有了它，缺口能直接派活。
+COLUMN_COMBO = "组合标注"
+WIDTH_COMBO = 34
 
 # ---------- 旧 10 列（--legacy 兼容既有项目约定） ----------
 LEGACY_COLUMNS = ["用例编号", "测试模块", "用例名称", "优先级", "测试类型", "前置条件",
@@ -177,6 +182,22 @@ def contract_to_str(v):
     return str(v)
 
 
+def combo_to_str(v):
+    """组合标注：{设备端: 手环, 网络: 断网} → '设备端=手环；网络=断网'。
+
+    只做原样呈现，**不做任何归一化或推断**：没有 facets 就留空（= 未标注），
+    绝不按 device/environment 列反推一个组合出来。反推出来的组合会让
+    覆盖率看起来达标，而它恰恰是没被验证过的东西——这比留空更危险。
+    """
+    if not v:
+        return ""
+    if isinstance(v, dict):
+        return "；".join(f"{k}={x}" for k, x in v.items() if str(x).strip())
+    if isinstance(v, (list, tuple)):
+        return "；".join(str(x).strip() for x in v if str(x).strip())
+    return str(v)
+
+
 def case_row15(c, seq, split=True):
     """15 列行：顶级功能模块/设备型号/APP版本类型/实际结果为新增位，缺省规则见文件头。"""
     cid = c.get("id") or f"TC-{seq:03d}"
@@ -241,15 +262,18 @@ def _set_widths(ws, widths):
 
 
 def build_workbook(cases, legacy=False, with_env=False, with_remark=False,
-                   with_defect=False, split=True, with_state=False, with_contract=False):
+                   with_defect=False, split=True, with_state=False, with_contract=False,
+                   with_combo=False):
     wb = Workbook()
     ws = wb.active
     ws.title = "功能测试用例"
     # 追加列一律排在最后：--with-state 不能让已有的「关联缺陷」列位置发生位移
     tail_cols = (([COLUMN_DEFECT] if with_defect else []) + ([COLUMN_STATE] if with_state else [])
-                 + ([COLUMN_CONTRACT] if with_contract else []))
+                 + ([COLUMN_CONTRACT] if with_contract else [])
+                 + ([COLUMN_COMBO] if with_combo else []))
     tail_w = (([WIDTH_DEFECT] if with_defect else []) + ([WIDTH_STATE] if with_state else [])
-              + ([WIDTH_CONTRACT] if with_contract else []))
+              + ([WIDTH_CONTRACT] if with_contract else [])
+              + ([WIDTH_COMBO] if with_combo else []))
     if legacy:
         cols = ((LEGACY_WITH_ENV if with_env else LEGACY_COLUMNS)
                 + ([("备注")] if with_remark else []) + tail_cols)
@@ -263,6 +287,8 @@ def build_workbook(cases, legacy=False, with_env=False, with_remark=False,
                 row = row + [state_to_str(c.get("state_path"))]
             if with_contract:
                 row = row + [contract_to_str(c.get("contract_id") or c.get("rule_contract"))]
+            if with_combo:
+                row = row + [combo_to_str(c.get("facets"))]
             ws.append(row)
         _set_widths(ws, widths)
     else:
@@ -278,6 +304,8 @@ def build_workbook(cases, legacy=False, with_env=False, with_remark=False,
                 row = row + [state_to_str(c.get("state_path"))]
             if with_contract:
                 row = row + [contract_to_str(c.get("contract_id") or c.get("rule_contract"))]
+            if with_combo:
+                row = row + [combo_to_str(c.get("facets"))]
             ws.append(row)
         _set_widths(ws, widths)
     for row in ws.iter_rows(min_row=2):
@@ -315,6 +343,11 @@ def main():
                     help="追加「契约ID」列（Step 1.5 的 contract_id，可回指多个）。"
                          "给路径时会顺带校验用例引用的契约 ID 是否存在；"
                          "**不加则列数与表头与旧版完全一致**")
+    ap.add_argument("--with-combo", nargs="?", const="", default=None,
+                    metavar="COMB_MATRIX",
+                    help="追加「组合标注」列（Step 3.7 用例的 facets，如 设备端=手环；网络=断网）。"
+                         "给矩阵路径时会顺带校验标注是否落在合法组合内；"
+                         "**不加则列数与表头与旧版完全一致**")
     args = ap.parse_args()
 
     if not HAS_OPENPYXL:
@@ -339,12 +372,14 @@ def main():
                     + ([("备注")] if args.with_remark else [])
                     + ([COLUMN_DEFECT] if args.with_defect else [])
                     + ([COLUMN_STATE] if args.with_state else [])
-                    + ([COLUMN_CONTRACT] if args.with_contract is not None else []))
+                    + ([COLUMN_CONTRACT] if args.with_contract is not None else [])
+                    + ([COLUMN_COMBO] if args.with_combo is not None else []))
             widths = ((LEGACY_WIDTHS_ENV if args.with_environment else LEGACY_WIDTHS)
                       + ([WIDTH_REMARK] if args.with_remark else [])
                       + ([WIDTH_DEFECT] if args.with_defect else [])
                       + ([WIDTH_STATE] if args.with_state else [])
-                      + ([WIDTH_CONTRACT] if args.with_contract is not None else []))
+                      + ([WIDTH_CONTRACT] if args.with_contract is not None else [])
+                      + ([WIDTH_COMBO] if args.with_combo is not None else []))
             sample = ["TC-001", "示例模块", "正确密码登录", "P1", "功能测试"]
             if args.with_environment:
                 sample += ["1.手机连接可用网络\n2.滑板车设备上电"]
@@ -360,13 +395,17 @@ def main():
                 sample += ["T1→T2→T5"]
             if args.with_contract is not None:
                 sample += ["RC-VOI-01"]
+            if args.with_combo is not None:
+                sample += ["设备端=手环；网络=断网"]
         else:
             cols = (COLUMNS + ([COLUMN_DEFECT] if args.with_defect else [])
                     + ([COLUMN_STATE] if args.with_state else [])
-                    + ([COLUMN_CONTRACT] if args.with_contract is not None else []))
+                    + ([COLUMN_CONTRACT] if args.with_contract is not None else [])
+                    + ([COLUMN_COMBO] if args.with_combo is not None else []))
             widths = (WIDTHS + ([WIDTH_DEFECT] if args.with_defect else [])
                       + ([WIDTH_STATE] if args.with_state else [])
-                      + ([WIDTH_CONTRACT] if args.with_contract is not None else []))
+                      + ([WIDTH_CONTRACT] if args.with_contract is not None else [])
+                      + ([WIDTH_COMBO] if args.with_combo is not None else []))
             sample = ["TC-001", "APP", "APP-启动", "公共", "点击图标能正常进入启动界面",
                       "P1", "界面交互测试", "国内版本, 国外版本",
                       "1.手机连接可用网络", "1. App 已安装",
@@ -378,6 +417,8 @@ def main():
                 sample += ["T1→T2→T5"]
             if args.with_contract is not None:
                 sample += ["RC-VOI-01"]
+            if args.with_combo is not None:
+                sample += ["设备端=手环；网络=断网"]
         ws.append(cols)
         from openpyxl.styles import Font, PatternFill, Alignment
         _fill = PatternFill("solid", fgColor="305496")
@@ -409,7 +450,8 @@ def main():
     wb = build_workbook(cases, legacy=legacy, with_env=args.with_environment,
                         with_remark=args.with_remark, with_defect=args.with_defect,
                         split=not args.no_split_steps, with_state=args.with_state,
-                        with_contract=bool(args.with_contract is not None))
+                        with_contract=bool(args.with_contract is not None),
+                        with_combo=bool(args.with_combo is not None))
     if args.with_contract:
         # 给了路径就顺带校验：用例引用的契约 ID 是否真的存在。
         # 编造编号把矩阵填满，比留空更危险——留空只是缺，编造是假。
@@ -444,16 +486,44 @@ def main():
                   f"孤儿 {rtm['summary']['orphans']}）")
         except Exception as e:
             print(f"[警告] 需求追溯 sheet 生成失败: {e}", file=sys.stderr)
+    if args.with_combo:
+        # 给了矩阵路径就顺带校验：标注的 facets 是否落在模型的合法组合内。
+        # 为什么必须要这一步：编造组合比留空更危险——留空是"没标"，编造是
+        # "标了但没测"，而覆盖率是按标注算的，编造会把覆盖率直接吹上去。
+        try:
+            import comb_model as _cm
+            _model = _cm.Model(_cm.load_json(args.with_combo, "组合矩阵"), "组合矩阵")
+            states = {}
+            for c in cases:
+                if not c.get("facets"):
+                    continue
+                st, why = _cm.case_state(_model, c)
+                states.setdefault(st, []).append((c.get("id", "?"), why))
+            _bad = [(cid, st, why) for st in ("illegal", "unmapped")
+                    for cid, why in states.get(st, [])]
+            _wild = states.get("wildcard", [])
+            if _bad:
+                print(f"[警告] 以下组合标注与矩阵不符（疑似编造或模型换过）: "
+                      f"{[(cid, st) for cid, st, _ in _bad][:10]}", file=sys.stderr)
+            elif states.get("covered"):
+                print(f"[✓] 组合标注校验通过（{len(states['covered'])} 条落在合法组合内）")
+            if _wild:
+                print(f"[提示] {len(_wild)} 条组合标注为通配/模型外取值，无法归因"
+                      f"（已原样导出，不算错）", file=sys.stderr)
+        except Exception as e:
+            print(f"[警告] 组合标注校验跳过（{e}）", file=sys.stderr)
     wb.save(args.output)
     if legacy:
         ncol = (len(LEGACY_COLUMNS) + (1 if args.with_environment else 0)
                 + (1 if args.with_remark else 0) + (1 if args.with_defect else 0)
                 + (1 if args.with_state else 0)
-                + (1 if args.with_contract is not None else 0))
+                + (1 if args.with_contract is not None else 0)
+                + (1 if args.with_combo is not None else 0))
     else:
         ncol = (len(COLUMNS) + (1 if args.with_defect else 0)
                 + (1 if args.with_state else 0)
-                + (1 if args.with_contract is not None else 0))
+                + (1 if args.with_contract is not None else 0)
+                + (1 if args.with_combo is not None else 0))
     print(f"[✓] 已生成 Excel: {args.output}（{len(cases)} 条用例，{ncol} 列）")
     return 0
 

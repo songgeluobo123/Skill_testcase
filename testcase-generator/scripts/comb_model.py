@@ -525,6 +525,74 @@ def render_lint(issues, stats, gate):
 
 # ---------------------------------------------------------------- cover
 
+def facet_dims(m, facets):
+    """facets → (dims, wild, unmapped)。**单一口径，cover 与 prescreen 共用。**
+
+    为什么必须抽出来：prescreen 第 12 项要判"声称正交分析法，到底有没有组合标注"，
+    如果它在自己那边重写一遍归一化/别名展开规则，两处迟早对同一条用例给出不同答案
+    （规则契约就踩过：阈值口径写两遍，一边判 94 一边判 102）。所以判据只留这一处。
+
+    dims      [(因子名, 展开后的真实水平列表)]
+    wild      出现通配取值 / 取值不在模型水平内 → 归因不了，不能算覆盖
+    unmapped  facets 里的因子名不在模型里（模型与用例不同源，换模型了没改用例）
+    """
+    dims, wild, unmapped = [], False, 0
+    if not isinstance(facets, dict):
+        return dims, True, 0
+    for k, v in facets.items():
+        nk = norm(k)
+        if nk not in m.levels:
+            unmapped += 1                      # 模型没声明的因子，不算覆盖也不报错（lint 会提示）
+            continue
+        nv = norm(v)
+        declared = (nk, nv) in m.level_covers
+        if nk in m.wild_factors or (is_wildcard_value(nv) and not declared):
+            wild = True
+            continue
+        if nv not in m.levels[nk]:
+            wild = True                        # 取值不在模型里：无法归因，按通配处理
+            continue
+        targets = [x for x in m.expand(nk, nv) if x in m.levels[nk]]
+        if not targets:
+            wild = True
+            continue
+        dims.append((nk, targets))
+    return dims, wild, unmapped
+
+
+def case_state(m, c):
+    """单条用例 vs 组合模型 → (state, detail)。供 prescreen 第 12 项 opt-in 复用。
+
+      covered    有 facets 且落在合法组合内 —— 组合标注有落地证据
+      no_facets  声称组合方法却没写 facets  —— 无法核验（这是"虚标"的典型形态）
+      wildcard   有 facets 但取值通配/模型外 —— 无法归因，不算覆盖也**不判死**
+      illegal    展开后命中 constraints.forbidden —— 用例在测一个声明为"不存在"的组合
+      unmapped   facets 的因子名全不在模型里 —— 模型与用例不同源
+
+    与 analyze 的关系：analyze 算总量，本函数只回答"这一条算不算有组合标注"。
+    两者共用 facet_dims，不会出现"总表说覆盖 0%、逐条说标注齐全"的自相矛盾。
+    """
+    facets = c.get("facets")
+    if not isinstance(facets, dict) or not facets:
+        return "no_facets", "无 facets（没标在哪个因子组合上）"
+    dims, wild, unmapped = facet_dims(m, facets)
+    if not dims:
+        if unmapped and not wild:
+            return "unmapped", "facets 的因子名全不在模型里（%d 个）" % unmapped
+        return "wildcard", "取值为通配词或不在模型水平内，无法归因"
+    combos = [{}]
+    for nk, tg in dims:
+        combos = [dict(d, **{nk: one}) for d in combos for one in tg]
+    for vals in combos:
+        hit = m.hit_forbidden(vals)
+        if hit:
+            return "illegal", "命中禁止组合 %s（%s）" % (
+                "、".join("%s=%s" % (k, v) for k, v in vals.items()), hit["reason"])
+    if wild:
+        return "wildcard", "部分因子取值无法归因"
+    return "covered", "、".join("%s=%s" % (k, v) for k, v in combos[0].items())
+
+
 def analyze(m, cases, module_re=None):
     total = 0
     wildcard_cases = []      # 整条没有 facets
@@ -547,24 +615,7 @@ def analyze(m, cases, module_re=None):
         if not isinstance(facets, dict) or not facets:
             wildcard_cases.append(cid)
             continue
-        dims, wild = [], False
-        for k, v in facets.items():
-            nk = norm(k)
-            if nk not in m.levels:
-                continue                       # 模型没声明的因子，不算覆盖也不报错（lint 会提示）
-            nv = norm(v)
-            declared = (nk, nv) in m.level_covers
-            if nk in m.wild_factors or (is_wildcard_value(nv) and not declared):
-                wild = True
-                continue
-            if nv not in m.levels[nk]:
-                wild = True                    # 取值不在模型里：无法归因，按通配处理
-                continue
-            targets = [x for x in m.expand(nk, nv) if x in m.levels[nk]]
-            if not targets:
-                wild = True
-                continue
-            dims.append((nk, targets))
+        dims, wild, _unmapped = facet_dims(m, facets)
         if wild:
             wild_facet_cases.append(cid)
         if not dims:

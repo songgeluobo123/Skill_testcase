@@ -32,6 +32,10 @@ prescreen.py — 测试用例质量预审器（正式生成前的 14 项闸门�
       边界值分析→须含比较/极值词或 0·100 边界字面量 且含数字；
       等价类划分→test_data 须≥2 取值或含类归属词（仅 1 取值记"欠展开"，不算虚标）；
       判定表法/正交分析法→步骤须含≥2 个条件维度
+  12c. 组合标注（M2c · **opt-in**）：`--comb-matrix` 指向 Step 3.7 组合矩阵时才启用。
+      声称「正交分析法」的用例必须写 facets 且落在合法组合内——`no_facets` / `unmapped`
+      / `illegal` 判虚标，通配取值只告警（无法归因 ≠ 编造）。不传参数本项不执行，
+      存量库零影响；判据与 `comb_model.py` 共用 `facet_dims`，不另写一套。
   13. 需求级场景配额（M6）：每条**需求**至少 1 条异常/边界用例（模块级第 9 项的向下钻取，
       防"大模块掩盖小需求"）
   14. 范围性用例（M4 兜底）：步骤含 逐一/依次/分别/遍历… 且并列 ≥--range-min-objs 个对象、
@@ -513,6 +517,14 @@ def main():
     ap.add_argument("--matrix-mode", choices=["off", "warn", "block"], default="warn",
                     help="第12b项矩阵回指校验强度（默认 warn）。"
                          "不传 --matrix 但有用例声称边界值/等价类时，本项报「无矩阵支撑」")
+    ap.add_argument("--comb-matrix", default="",
+                    help="组合矩阵 JSON 路径（Step 3.7 comb_model.py gen 的产物）。"
+                         "**opt-in**：给了才启用第 12c 项，对声称「正交分析法」的用例改判——"
+                         "必须写 facets 且落在合法组合内；不给则维持 v1.15.0 旧判据，"
+                         "存量库零影响")
+    ap.add_argument("--comb-mode", choices=["off", "warn", "block"], default="warn",
+                    help="第12c项组合标注校验强度（默认 warn）。"
+                         "只在给了 --comb-matrix 时生效；拒绝标注比判死安全")
     ap.add_argument("--ui-cover-min", type=float, default=0.1,
                     help="第9b项：模块 UI 族用例占比下限（默认 0.1；优秀库页面交互型模块 47%%~88%%，"
                          "设备/流程类 30%%+，纯后台模块可为 0 走豁免）")
@@ -1180,6 +1192,67 @@ def main():
                 else:
                     warns.append(problem)
                 print(f"[!] 矩阵回指：{problem}")
+
+    # 12c. 组合标注（M2c · **opt-in**）：声称「正交分析法」的用例必须能回指组合矩阵
+    #
+    # 为什么单列这一条，而不是直接按第 12 项的老判据加严：
+    # 第 12 项对「正交分析法」的旧证据只是"步骤含 ≥2 个条件维度"。实测（2026-12-14）
+    # 3 条声称正交分析法的用例**全在同一个因子组合上**，照样满足该判据、闸门全绿。
+    # 但直接加严会大面积误伤存量库——老库根本没写 facets，而"没写标注"和"没测组合"
+    # 是两件事。所以走 opt-in：不传 --comb-matrix，本段一行都不执行，存量零影响。
+    #
+    # 判宽不判死（沿用规则契约的教训）：通配取值（公共/通用）只 warn 不阻断，
+    # 因为它本身是"无法归因"，不是"编造"；编造（unmapped）与测禁止组合（illegal）才阻断。
+    if args.comb_matrix and args.comb_mode != "off":
+        claimed = [c for c in cases
+                   if any("正交分析法" in str(x) for x in as_list(c.get("design_method")))]
+        if claimed:
+            cm, model = None, None
+            try:
+                _dir = os.path.dirname(os.path.abspath(__file__))
+                if _dir not in sys.path:
+                    sys.path.insert(0, _dir)
+                import comb_model as cm
+                model = cm.Model(cm.load_json(args.comb_matrix, "组合矩阵"), "组合矩阵")
+            except Exception as e:
+                problem = f"组合矩阵读取失败（{e}），组合标注未校验"
+                if args.comb_mode == "block":
+                    fails.append(problem)
+                else:
+                    warns.append(problem)
+                print(f"[!] 组合标注：{problem}")
+            if model is not None:
+                BLOCK_STATES = ("no_facets", "illegal", "unmapped")
+                buckets = {}
+                for c in claimed:
+                    st, why = cm.case_state(model, c)
+                    buckets.setdefault(st, []).append((c.get("id", "?"), why))
+                bad = [(cid, st, why) for st in BLOCK_STATES
+                       for cid, why in buckets.get(st, [])]
+                ok = buckets.get("covered", [])
+                wild = buckets.get("wildcard", [])
+                if bad:
+                    dist = "、".join(f"{st} {len(buckets[st])} 条"
+                                     for st in BLOCK_STATES if buckets.get(st))
+                    msg = (f"{len(bad)}/{len(claimed)} 条声称「正交分析法」的用例没有落地组合"
+                           f"（{dist}）: "
+                           + "、".join(f"{cid}·{st}·{why}" for cid, st, why in bad[:6])
+                           + ("…" if len(bad) > 6 else ""))
+                    if args.comb_mode == "block":
+                        fails.append(msg)
+                    else:
+                        warns.append(msg)
+                    print(f"[!] 组合标注：{len(bad)} 条声称正交分析法但无落地组合（{dist}）")
+                    for cid, st, why in bad[:15]:
+                        print(f"      {cid:16s} {st:10s} {why}")
+                else:
+                    print(f"[✓] 组合标注：{len(ok)} 条声称正交分析法的用例全部落在合法组合内"
+                          f"（因子 {len(model.names)} 个 / {model.strength}-way）")
+                if wild:
+                    warns.append(f"{len(wild)} 条声称正交分析法的用例组合标注为通配值，"
+                                 f"无法归因（不判死，但覆盖率算不到它们）: "
+                                 + "、".join(cid for cid, _ in wild[:10])
+                                 + ("…" if len(wild) > 10 else ""))
 
     # 13. 需求级场景配额（M6）：第 9 项的下钻，防"大模块掩盖小需求"
     if args.scene_rule_mode != "off":

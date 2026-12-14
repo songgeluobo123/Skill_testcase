@@ -69,6 +69,8 @@ wildcard_rate        = 无 facets 或通配取值的用例数 / 总用例数    
 > 把「公共」当"T5102 + T5107 都测"→ 覆盖率 **68.8%**、通配率 **0%**、缺口 5。
 > **同一批用例，差别只是一个业务事实没被写进模型。** 所以建模时先问一句"这个公共到底是哪几个"，比任何算法都值钱。
 
+> **机型对应（老大 2026-12-14 确认）**：**T5102 = 竖屏版、T5107 = 横屏版**。写 `covers` 时按这两个真实机型展开，不要把「公共」留成一个水平。
+
 `covers` 的目标必须是同一因子下**已声明**的水平；若目标不存在，`lint` 报 `R2b` 阻断（写错的别名比不写更危险）。
 
 ---
@@ -87,6 +89,12 @@ python scripts/comb_model.py lint comb_matrix.json --cases test_cases.json --gat
 
 # 4) 人审 Markdown（行 × 因子表 + 覆盖矩阵 + 缺口）
 python scripts/comb_model.py render comb_matrix.json -o 组合矩阵.md
+
+# 5) 接闸门（opt-in）：声称「正交分析法」的用例必须有合法 facets
+python scripts/prescreen.py test_cases.json --comb-matrix comb_matrix.json --comb-mode warn
+
+# 6) 交付：末列「组合标注」，给矩阵时会顺带校验标注是否落在合法组合内
+python scripts/to_excel.py test_cases.json -o 用例.xlsx --with-combo comb_matrix.json
 ```
 
 `factors.json` 最小样例：
@@ -157,7 +165,26 @@ Step 3.7 组合交互模型        维度：多因子 × 多水平的 2-way（�
 - "跟先后顺序有关" → 3.6
 - **"跟两个以上环境/配置同时有关" → 3.7**
 
-预审**仍是 14 项，一条不加**。第 12 项（方法一致性）承载，且**必须 opt-in**：不传 `--comb-matrix` 时行为与 v1.14.1 完全一致，存量用例库零影响。
+预审**仍是 14 项，一条都不新增**——组合维度挂在**第 12 项的子项 12c** 下，且 **opt-in**：
+
+| 接口 | 用法 | 不传时的行为 |
+|---|---|---|
+| 预审 12c | `prescreen.py cases.json --comb-matrix comb_matrix.json` | 与 v1.14.1 完全一致，存量库零影响 |
+| 导出列 | `to_excel.py cases.json -o x.xlsx --with-combo comb_matrix.json` | 15 列表头逐字节不变（加则末列「组合标注」） |
+| 强度 | `--comb-mode warn\|block`（默认 `warn`） | 与 `--method-check` 分开，互不干扰 |
+
+12c 判据（与 `cover` 共用 `facet_dims`，**不另写一套**——否则总表说覆盖 0%、逐条说标注齐全）：
+
+| `case_state` | 含义 | 处置 |
+|---|---|---|
+| `covered` | facets 落在合法组合内 | 通过 |
+| `no_facets` | 声称正交分析法却没写 facets | 判虚标（block 级） |
+| `unmapped` | facets 的因子名全不在模型里（模型换过或编造） | 判虚标（block 级） |
+| `illegal` | 命中 `constraints.forbidden` | 判虚标（block 级，最严重：在测一个声明为不存在的组合） |
+| `wildcard` | 取值通配，或写法/大小写与模型不一致 | **只告警**（无法归因 ≠ 编造，判死会误伤老库） |
+
+> 12c 判的是「**标注是否落地**」（单条级）；「**覆盖够不够**」是 `cover` 的职责（全库级）。
+> 两者不能互相替代：3 条用例全挤在同一个合法组合上，12c 全通过、覆盖率仍只有 14.3%。
 
 ---
 
@@ -171,6 +198,7 @@ Step 3.7 组合交互模型        维度：多因子 × 多水平的 2-way（�
 | V4 | 回归 | `tests/run_all.py` 全绿，既有用例一条不改 |
 | V7 | 人工抽检 | 抽 10 条用例的 `facets` 归因，一致率 ≥8/10；否则退回只读 |
 | V8 | 逃逸对齐 | `defect_audit` 的 `escaped` 缺陷若 ≥3 条落在 `missing` 组合上，方向被外部数据确认；否则降级为只读报告 |
+| V9 | **接入不误伤** | 不传 `--comb-matrix` 时 `prescreen` 输出**无**「组合标注」字样（存量零影响）；传时五态各 1 条夹具判定正确；`to_excel` 不加 `--with-combo` 仍 15 列 |
 
 ---
 
@@ -183,3 +211,6 @@ Step 3.7 组合交互模型        维度：多因子 × 多水平的 2-way（�
 | `gen` 报"约束/通配剔除后没有可生成的组合" | 约束过严或全是别名 | 先 `lint --gate warn` 看 `R2b` |
 | `cover` exit 2 说没有 factors | 只给了行表没给因子 | 加 `--factors`，或用 `gen` 产出的自足矩阵 |
 | 同样的模型换机器结果不同 | 没固定 seed | `gen` 默认 `--seed 20261214`，请显式记录 |
+| 12c 报 `unmapped` | 用例 `facets` 的因子名与模型不一致（模型改过名/换了模型） | 统一因子名；换模型时同步改用例，不要两套并存 |
+| 12c 报大量 `wildcard` | 大小写或写法不一致（`wifi` vs `WiFi`） | 归一化只压空白、不折大小写（`iOS`/`ios` 折叠有风险）；统一写法或给该水平写 `covers` |
+| 12c 全通过但覆盖率仍低 | 所有用例挤在同几个合法组合上 | 正常——12c 判单条标注，覆盖够不够看 `cover`；按 `missing` 清单补行 |

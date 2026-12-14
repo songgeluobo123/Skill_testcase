@@ -182,6 +182,31 @@ UI / 视觉 / 文案维度（界面交互、UI 元素清单、文字查验、数
 
 **本步输出**：`state_model.json` + 状态模型 Markdown + lint 报告（非状态型功能点：无产物，记一句豁免）。
 
+### Step 3.7 — 组合交互模型（强制中间产物 · **仅多因子功能点**）
+
+矩阵管「一个**字段**的取值域」，状态模型管「一个**对象**的生命周期」，本步管「**多个环境因子的交互**」。三者正交：同一功能点可以同时有矩阵行、迁移边和组合标注；**单因子功能点整步跳过**（记一句「单因子，不建模型」），不要为流程完整硬造因子。
+
+- **触发判据（命中任意一条才建）**：用例会被多个环境维度同时影响（设备型号 × 网络 × 版本 × 语言 × 账号类型）；需求里出现「在…下」「仅当…时」的并列条件；缺陷历史出现过「某机型某网络才有」；兼容/回归类模块。
+- **规范**：`references/comb_model.md`。核心是**因子-水平模型 + 约束**：每个水平必须带 `source`（需求/BUG/机型清单），每条 `forbidden` 约束必须带 `reason` + `source`。
+- **产物（JSON 是唯一事实来源，Markdown 由它渲染）**：`test_output/{版本+需求名}/testpoint/factors.json` + `comb_matrix.json`（生成行）+ `组合模型.md`
+- **校验命令**：
+  ```bash
+  # 建完模型先 lint（R1 水平无锚点 / R2 通配未声明 covers / R4 因子数失控 …）
+  python scripts/comb_model.py lint testpoint/factors.json --gate warn -o testpoint/组合模型lint.md
+  # 生成组合行（默认 2-way pairwise；高危交互用 --strength 3）
+  python scripts/comb_model.py gen testpoint/factors.json -o testpoint/comb_matrix.json
+  # 出完用例再数覆盖：四态，缺口直接成派活清单
+  python scripts/comb_model.py cover test_cases.json --factors testpoint/factors.json \
+         --gate warn -o testpoint/组合覆盖报告.md
+  ```
+- **覆盖算术（唯一口径）**：`因子对覆盖 = covered / (宇宙 − illegal − wildcard_declared)`。四态：`covered` 进分子分母 / `missing` = 缺口清单 / `wildcard` **单列比例、绝不折算** / `illegal` 不进分母（用例若命中单独告警）。
+- **「公共」是适用范围，不是通配**：必须声明 `covers`（`公共` = T5102 + T5107 都测；**T5102=竖屏、T5107=横屏**），按 fan-out 展开成多个真实水平。声明后真实库 T5102 覆盖率 43.8% → **68.8%**、通配率 89.8% → **0%**；未声明才剔出分母。
+- **为什么强制**：同 16 条用例、业务内容逐字相同，只改环境因子取值——单组合 **3/21 = 14.3%**、OFAT 13/21 = 61.9%、pairwise **21/21 = 100%**，而预审 14 项与评分对三组输出**逐字节相同**。14.3% 与 100% 覆盖在现有闸门上同分，这是六种黑盒方法里唯一「完全不可见」的维度。
+- **三条红线**：① pairwise 覆盖 ≠ 充分（3-way 以上高危交互必须 `--strength 3`）② 生成行 ≠ 用例（一行要拆成多条带断言的用例）③ **约束写错比不写更危险**——把真实组合判成非法，等于合法删掉本该做的测试，约束必须带 `source` 并在检查点⓪ 让产品签字。
+- **与预审的接口（opt-in）**：`prescreen.py --comb-matrix <矩阵>` 启用第 12c 项——声称「正交分析法」的用例必须写 `facets` 且落在合法组合内（`illegal` / `unmapped` / `no_facets` 阻断，通配只告警）。**不传参数该项不执行**，存量库零影响。
+
+**本步输出**：`factors.json` + `comb_matrix.json` + 组合模型 Markdown + lint 报告（单因子功能点：无产物，记一句豁免）。
+
 ### Step 4 — 测试用例模板确认
 
 1. 用 `references/output_format.md` 的 **15 列 Excel 模板规范**（v1.11.5 优秀库对齐：管理 4 列 + 用例 8 列 + 执行与追溯 3 列）；若项目有历史模板，运行 `scripts/to_excel.py --emit-template 模板.xlsx` 生成并对照。
@@ -191,10 +216,11 @@ UI / 视觉 / 文案维度（界面交互、UI 元素清单、文字查验、数
 
 ### Step 5 — 测试用例设计（含质量预审闸门）
 
-基于模板，应用 `references/case_design.md` 的 10 条设计原则 + 四字段编写规范（标题 / 前置条件 / 步骤 / 预期），把 Step 3 测试点 **+ Step 3.5 矩阵行**转化为可执行用例。**每条用例必须回指三样之一：矩阵行 / 迁移边 / 契约行**（都建了时优先矩阵行与迁移边，规则级依据挂契约行）：
+基于模板，应用 `references/case_design.md` 的 10 条设计原则 + 四字段编写规范（标题 / 前置条件 / 步骤 / 预期），把 Step 3 测试点 **+ Step 3.5 矩阵行**转化为可执行用例。**每条用例必须回指四样之一：矩阵行 / 迁移边 / 契约行 / 组合行**（都建了时优先矩阵行、迁移边与组合行，规则级依据挂契约行）：
 
 - **矩阵行**（不同的等价类或边界点），同一行被多条用例消费时要说明差异（不同入口/不同状态）；回指不上的用例说明它没有设计依据，要么补矩阵行、要么删掉。
 - **迁移边**（状态型功能点）：可选字段 `state_path`，如 `["T1","T2","T5"]`；一条路径必须首尾相接，非法边单独成条。不给 `state_path` 不算覆盖，只记为「未归因」。
+- **组合行**（多因子功能点，Step 3.7）：可选字段 `facets`，如 `{"设备端": "手环", "网络": "断网"}`，取值必须是 `factors.json` 里声明过的水平（`公共` 这个适用范围可写，会按 `covers` 展开）。**不给 `facets` 不算覆盖**，记为「通配」，覆盖率单列不计入分子。
 - **契约行**（建了 Step 1.5 契约时）：可选字段 `contract_id`，如 `"RC-VOI-01"` 或 `["RC-VOI-01","RC-VOI-02"]`。**只回指 `measurable` 行**——`untestable` 行按定义不该有用例，`cover` 会把它单列在"不可算"里。
 
 - 每条用例写 `priority`（P0–P3 四级之一，定级规则见 `references/priority_p0_p3.md` 的五维评分 + R1–R7 硬规则）、`design_method`（6 方法之一或多）、`module`、`precondition`、`steps`、`expected`、`test_data`、`coverage_rule`。
@@ -211,7 +237,7 @@ UI / 视觉 / 文案维度（界面交互、UI 元素清单、文字查验、数
 - **矩阵复核（Step 5 收尾必做）**：回填矩阵的「用例 ID」列，跑 `matrix_lint.py --stage full --cases test_cases.json`；未消费等价类与「未被矩阵引用的用例」都必须清零，否则说明用例与设计脱节。
 - **状态覆盖复核（仅状态型功能点）**：跑 `state_model.py cover ... --gate warn`，「未被消费的合法迁移」要逐条消项（补用例，或判定该边不该存在并从模型删除），「未归因」清单人工过一遍。**不要为了让百分比好看而写空壳用例**——那等于把闸门变成文字游戏。
 - **契约复核（建了 Step 1.5 契约时）**：跑 `scripts/rule_contract.py cover testpoint/rule_contract.json test_cases.json -o testpoint/契约覆盖报告.md`。看两样：**未被回指的可测行**（漏测，退出码 1）与**不可算率**（不可测行，只报数不折算）。用例引用了契约里不存在的 id 会被剔除并点名——那是"编造编号让覆盖看起来完整"。
-- **质量预审闸门**：运行下面的标准模板。共 **14 项**（另含 **8 个内嵌子项**：7b UI 可判定 / 8b 步骤换行 / 9b UI 覆盖 / 9c 类型值域 / 9d 非功能覆盖 / 11b 单例规则 / 11c 回归分离 / 12b 矩阵回指），其中**命令行默认生效 13 项**：前 10 项为结构闸门（不达标即阻断，第 10 项孤儿用例默认直接阻断）；第 12/13/14 项命令行默认 `warn`；**第 11 项默认关闭**（`--min-cases-per-rule` 默认 `0`）。阈值按项目在**检查点①**确认（安全攸关软件上调 P0 占比）。
+- **质量预审闸门**：运行下面的标准模板。共 **14 项**（另含 **9 个内嵌子项**：7b UI 可判定 / 8b 步骤换行 / 9b UI 覆盖 / 9c 类型值域 / 9d 非功能覆盖 / 11b 单例规则 / 11c 回归分离 / 12b 矩阵回指 / **12c 组合标注（opt-in，需 `--comb-matrix`）**），其中**命令行默认生效 13 项**：前 10 项为结构闸门（不达标即阻断，第 10 项孤儿用例默认直接阻断）；第 12/13/14 项命令行默认 `warn`；**第 11 项默认关闭**（`--min-cases-per-rule` 默认 `0`）。阈值按项目在**检查点①**确认（安全攸关软件上调 P0 占比）。
 
   ```bash
   # Step 5 标准命令模板 —— 四个深度闸门一律显式 block，不要依赖默认值。
@@ -252,7 +278,7 @@ UI / 视觉 / 文案维度（界面交互、UI 元素清单、文字查验、数
 ### Step 6 — 测试用例输出
 
 1. 把审阅通过的用例结构化到 `test_cases.json`。
-2. **导出 Excel（强制）**：`scripts/to_excel.py test_cases.json -o "test_output/{版本+需求名}/testcase/{版本} 功能测试用例.xlsx"`（**默认 15 列**，详见 `references/output_format.md`；「测试环境」「备注」「实际结果」「测试数据」已内置，范围性用例的场景展开写备注列）。JSON 可选字段：`top_module`（顶级功能模块）、`device`（设备型号，缺省「公共」）、`app_version`（APP版本类型）、`actual`（实际结果，执行后回填）。既有 10 列项目用 `--legacy` 兼容；完成 Step 6.5 缺陷反哺后要落"这条用例关联过哪些真实缺陷"时加 `--with-defect`（末列「关联缺陷」，可与前两者叠加为 12/13 列，**不加则与旧版完全一致**）；状态型功能点需要把迁移路径一并交付时加 `--with-state`（末列「状态迁移」，如 `T1→T2→T5`，**不加则 15 列表头逐字节不变**）；需要**双向需求追溯**时加 `--with-rtm requirements.json`，在**第二个 sheet「需求追溯」**输出需求→用例 / 用例→需求 / 孤儿用例矩阵（见 `coverage_audit.md` 四·五）。建了 Step 1.5 契约、需要把"这条用例依据哪一行契约"一并交付时加 `--with-contract rule_contract.json`（末列「契约 ID」，**不加则 15 列表头逐字节不变**）。
+2. **导出 Excel（强制）**：`scripts/to_excel.py test_cases.json -o "test_output/{版本+需求名}/testcase/{版本} 功能测试用例.xlsx"`（**默认 15 列**，详见 `references/output_format.md`；「测试环境」「备注」「实际结果」「测试数据」已内置，范围性用例的场景展开写备注列）。JSON 可选字段：`top_module`（顶级功能模块）、`device`（设备型号，缺省「公共」）、`app_version`（APP版本类型）、`actual`（实际结果，执行后回填）。既有 10 列项目用 `--legacy` 兼容；完成 Step 6.5 缺陷反哺后要落"这条用例关联过哪些真实缺陷"时加 `--with-defect`（末列「关联缺陷」，可与前两者叠加为 12/13 列，**不加则与旧版完全一致**）；状态型功能点需要把迁移路径一并交付时加 `--with-state`（末列「状态迁移」，如 `T1→T2→T5`，**不加则 15 列表头逐字节不变**）；需要**双向需求追溯**时加 `--with-rtm requirements.json`，在**第二个 sheet「需求追溯」**输出需求→用例 / 用例→需求 / 孤儿用例矩阵（见 `coverage_audit.md` 四·五）。建了 Step 1.5 契约、需要把"这条用例依据哪一行契约"一并交付时加 `--with-contract rule_contract.json`（末列「契约 ID」，**不加则 15 列表头逐字节不变**）。建了 Step 3.7 组合模型、需要把"这条用例落在哪个因子组合"一并交付时加 `--with-combo comb_matrix.json`（末列「组合标注」，如 `设备端=手环；网络=断网`；给了矩阵路径会顺带校验标注是否落在合法组合内，**不加则 15 列表头逐字节不变**）。
 3. **可选 XMind**：`scripts/to_xmind.py test_cases.json -o report.xmind --project <项目名>`。
 4. **质量评分**：`scripts/score_testcases.py test_cases.json`（**每项维度均需 ≥90**，任一不足即回退重生成）。
 5. **可选：覆盖率评审**：`scripts/coverage_audit.py test_cases.json requirements.json -o 覆盖率报告.md`（见 `references/coverage_audit.md`）。做**模块级**下钻，防"全局 95% 掩盖某模块 40%"；接手**存量用例库**时把第一个参数换成历史 `.xlsx` 即可直接评审。需要**双向追溯**时加 `--rtm-xlsx <用例Excel>`，把需求→用例 / 用例→需求 / 孤儿用例写入第二个 sheet。
@@ -503,7 +529,7 @@ PRD + 图片并存时交叉验证；只有图片时从图派生需求，无法�
 - `output_format.md` — Excel **15 列**模板规范与字段定义（管理 4 列 + 用例 8 列 + 执行与追溯 3 列；`--legacy` 回 10 列）。
 - `xmind_output.md` — XMind 输出格式规范（可选产物；主产物始终是 Excel）。
 - `quality_standards.md` — 四核心质量标准 + 0–100 评分 rubric（定义 + 反面案例 + 评审清单 + 量化评分）。
-- `quality_prescreen.md` — 质量预审 **14 项**清单与阈值（前 10 项结构闸门 + 第 11~14 项密度/方法/需求级配额/范围性闸门；另含 8 个内嵌子项）、三个检查点。
+- `quality_prescreen.md` — 质量预审 **14 项**清单与阈值（前 10 项结构闸门 + 第 11~14 项密度/方法/需求级配额/范围性闸门；另含 9 个内嵌子项，含 opt-in 的 12c）、三个检查点。
 - `coverage_audit.md` — **用例覆盖率评审（逆向评审）**：两个使用时机（生成后自审 / 存量用例库评审）、三项能力（多格式解析 / 模块级覆盖率 / 三类缺口 G1·G2·G3）、匹配口径（显式标注优先、模块名只作候选）、六节报告结构、**双向追溯（RTM）与 Excel 第二 sheet**（需求→用例 / 用例→需求 / 部分覆盖 / 孤儿用例）、报告如何用（不要平摊工作量）。
 - `mutation_review.md` — **用例强度评审（需求层变异）**：为什么"覆盖 ≠ 测得出错"（预审第 7 项与覆盖率的判据上限）、六类口径（变异体 / 有效 / 杀死 / 得分 / 零强度规则 / 零贡献用例）、9 类算子库与配额取舍、**`killer_pattern` 规范（防假杀死，本能力唯一正确性要害）**、报告结构与回填优先级、阻断范围与阈值校准、已知局限。
 - `defect_loop.md` — **缺陷反哺评审（真实缺陷层）**：能力边界（**「漏」可自动判、「拦」不行**，实测 `escaped` 5/5、`suspected` 0/5）、四态口径与强判别要素、指标（逃逸率区间 / DDF / DER 可算性 / 回归缺陷率）、7 类缺口与回填顺序（补断言优先于补用例）、数据前置（发现阶段字段 / 执行结果 / `coverage_rule` 锚点三缺）、10 类踩坑、七道闸门与回环。
@@ -525,9 +551,9 @@ PRD + 图片并存时交叉验证；只有图片时从图派生需求，无法�
 - `matrix_lint.py` — Step 3.5 矩阵 lint 闸门：字段级边界点计数（L2）/ 未消费等价类（L3）/ 需求非编造（L4）/ `[假设]` 占比（L5）/ 用例回指真实性（L9）/ **列数错位（L1b）** 等 11 项；`--format json` 供流水线消费。
 - `state_model.py` — Step 3.6 状态模型闸门（**仅状态型功能点**）：`lint` 查模型自身（M1–M9：空模型 / 引用未声明状态 / 初始状态不是恰好一个 / **不可达状态** / 死胡同 / **迁移缺 action** / 非法边与合法边撞车 / 未绑 R-ID / 重复边），`cover` 出四级覆盖算术（状态 / **0-switch** / 1-switch / 非法尝试 / round-trip）并列出未被消费的边，`render` 渲染人审用 Markdown。**默认 `--gate off` 只出数**；分子只认显式 `state_path`，未归因不计入覆盖。
 - `rule_contract.py` — Step 1.5 规则契约闸门：`split` 自由文本规则 → 一行一条可判定断言（四槽位 + 三态，**只拆行抽槽位、不编内容**）、`lint` R1–R7（四槽位齐全 / kind 在 8 类内 / untestable 必须有理由 / 来源锚点 / 一行一断言 / **表格只给 1 行即阻断** / 不可测滥用）、`cover` 三分母（可测算覆盖率、需补充单列、**不可测只报数不折算**）、`render` 人审表。`--prefix` 定契约 ID 前缀。默认 `--gate warn`，检查点⓪ 用 `block`。
-- `comb_model.py` — 组合交互模型闸门（组合/正交维度）：`gen` 约束下贪心 pairwise（`--strength 2|3`、`--seed` 可复现、`must_include` 强制行）、`cover` 四态（covered / missing / wildcard / illegal）+ 唯一覆盖率口径 `covered / (universe − illegal − wildcard_declared)` + 缺口清单、`lint` R1–R6（水平锚点 / 通配须声明 `covers` / 约束可判定 / 因子 2–7 / 孤儿行 / 强制行）、`render` 人审 Markdown。**反向验收硬指标**：同一批 16 条用例，单组合 3/21、OFAT 13/21、pairwise 21/21（`tests/test_comb_model.py` 锁定）。⚠️ **尚未接入主流程**，预审 14 项一条未加。
+- `comb_model.py` — 组合交互模型闸门（组合/正交维度）：`gen` 约束下贪心 pairwise（`--strength 2|3`、`--seed` 可复现、`must_include` 强制行）、`cover` 四态（covered / missing / wildcard / illegal）+ 唯一覆盖率口径 `covered / (universe − illegal − wildcard_declared)` + 缺口清单、`lint` R1–R6（水平锚点 / 通配须声明 `covers` / 约束可判定 / 因子 2–7 / 孤儿行 / 强制行）、`render` 人审 Markdown。**反向验收硬指标**：同一批 16 条用例，单组合 3/21、OFAT 13/21、pairwise 21/21（`tests/test_comb_model.py` 锁定）。**已接主流程**：Step 3.7 强制中间产物 + 预审第 12c 项（`--comb-matrix` **opt-in**，不传则不执行）+ `to_excel --with-combo`。
 - `mutation_audit.py` — Step 5.5 强度闸门（默认 `--mut-gate p0`，P0 规则 <90% 阻断）：用例 × `requirements.json` → 变异得分 + 零强度规则 + 零贡献用例；自动抽 TEXT/PRI/BND/NUM/NEG/DEL/ENUM **七类**变异体，`--semantic` 可挂 ORD/STM/IDEM，`--explain` 逐条排查 `killer_pattern`；支持 `.xlsx` 直读；变异体过少的规则判「证据不足」不误伤；P0 不可测量按未验证阻断（`unmeasurable_accepted` 可登记豁免）。
-- `to_excel.py` — Step 6 用例 JSON → `.xlsx`（默认 15 列），`--emit-template` 生成模板；`--with-environment` / `--with-remark` / `--with-defect` / `--with-state` 可叠加至 17 列（**追加列一律排在最后**，不加则表头逐字节不变）。
+- `to_excel.py` — Step 6 用例 JSON → `.xlsx`（默认 15 列），`--emit-template` 生成模板；`--with-environment` / `--with-remark` / `--with-defect` / `--with-state` / `--with-contract` / `--with-combo` 可叠加至 18 列（**追加列一律排在最后**，不加则表头逐字节不变）。
 - `assertion_lexicon.py` — **8 类断言词表的唯一定义源**（TEXT/TXT、UNIQ 两义这类跨脚本分叉的收口）：`ACT` 动作结果 / `NEG` 否定 / `BND` 边界 / `NUM` 数值 / `TXT` 逐字文案 / `UNIQ` 唯一性 / `PRI` 序关系 / `INV` 影响面不变量（两槽位：对象范围 + 保持内容）。**不改变既有判据**（词表逐字照抄 defect_audit v1.8.0），其余脚本 P3 起改为 import 本模块。
 - `assertion_spectrum.py` — **断言谱（只读诊断）**：逐需求/逐模块 × 8 类断言给出缺口表，回答「这条需求的预期**该断言哪几个维度**」——预审 14 项只问"写了没有、杀不杀得死"，从没问这个。退出码恒 0、不新增 Excel 列；`INV` 的分母是多对象场景用例数（不是模块总条数）。实测 T5102 2411 条：多对象场景 24 条仅 1 条断言"其他对象没动"（缺 95.8%），而预审 14 项对这 24 条**全部放行**。
 - `defect_audit.py` — Step 6.5 缺陷反哺评审（**默认不阻断**）：缺陷单（× 用例库）→ 数据体检 + 四态判定（`escaped` 可靠 / `suspected` 仅候选）+ 逃逸率区间 + DDF + 零覆盖模块 + 7 类缺口回填草案；`--layer 1|2|3`、`--module-map`、`--gate off|warn`（默认 off）、`--prevented-mode`（默认 off）。

@@ -169,7 +169,116 @@ r_badmodel = write("bad.json", "{not json")
 r_bad = run("lint", r_badmodel)
 r_render = run("render", f_matrix)
 
+# ---------------- 12c 组合标注：facet_dims / case_state 五态 ----------------
+# 这一段是「工具接进闸门」的唯一证据链：case_state 判单条、analyze 判总量，
+# 两者共用 facet_dims。若它们各写一套归一化规则，必然出现
+# 「总表说覆盖 0%、逐条说标注齐全」的自相矛盾——规则契约踩过这个坑。
+sys.path.insert(0, os.path.join(SKILL, "scripts"))
+import comb_model as CM
+
+_m_state = CM.Model(json.load(io.open(f_model, encoding="utf-8")), "夹具")
+_m_ill = CM.Model(base_model(constraints=[
+    {"type": "forbidden", "values": {"设备端": "手环", "屏幕形态": "横屏"},
+     "reason": "横屏触摸版专用固件", "source": "REQ-07"}]), "夹具")
+
+STATE_CASES = [
+    {"id": "TC-001", "module": "M", "facets": {"设备端": "手环", "网络": "WiFi"}},   # covered
+    {"id": "TC-002", "module": "M"},                                                  # no_facets
+    {"id": "TC-003", "module": "M", "facets": {"颜色": "红", "尺寸": "大"}},           # unmapped
+    {"id": "TC-004", "module": "M", "facets": {"设备端": "公共", "网络": "断网"}},     # wildcard
+]
+STATE_ILLEGAL = {"id": "TC-005", "module": "M",
+                 "facets": {"设备端": "手环", "屏幕形态": "横屏"}}
+f_state = write("cases_state.json", STATE_CASES)
+st = {c["id"]: CM.case_state(_m_state, c)[0] for c in STATE_CASES}
+st["TC-005"] = CM.case_state(_m_ill, STATE_ILLEGAL)[0]
+
+# 「公共」在模型里没声明为水平 → 先走 is_wildcard_value 判通配，不判 unmapped。
+# 这是有意的：通配是"没定义基准"，编造是"写了个不存在的因子"，两者处置不同。
+_D, _W, _U = CM.facet_dims(_m_state, {"设备端": "手环", "颜色": "红"})
+_dims_alias = CM.facet_dims(
+    CM.Model({"object": "别名", "factors": [
+        {"name": "机型", "levels": [
+            {"value": "T5102", "source": "s"}, {"value": "T5107", "source": "s"},
+            {"value": "公共", "covers": ["T5102", "T5107"], "source": "老大-2026-12-14"}]},
+        {"name": "网络", "levels": [{"value": "WiFi", "source": "s"},
+                                    {"value": "断网", "source": "s"}]}]}),
+    {"机型": "公共"})
+
+# ---------------- prescreen 第 12c 项（opt-in） ----------------
+PS = os.path.join(SKILL, "scripts", "prescreen.py")
+
+
+def run_ps(*args):
+    return subprocess.run([PY, PS] + list(args), capture_output=True, text=True,
+                          encoding="utf-8")
+
+
+def _as_claim(c):
+    d = dict(c)
+    d.update({"design_method": ["正交分析法"], "test_type": "功能测试", "priority": "P1",
+              "steps": "1.当设备端为手环时，查看状态", "expected": "1.应显示为正常"})
+    return d
+
+
+f_gate = write("cases_gate.json", [_as_claim(c) for c in STATE_CASES])
+f_gate_ok = write("cases_gate_ok.json", [_as_claim(STATE_CASES[0])])
+r_gate_off = run_ps(f_gate)
+r_gate_on = run_ps(f_gate, "--comb-matrix", f_model)
+r_gate_ok = run_ps(f_gate_ok, "--comb-matrix", f_model)
+r_gate_blk = run_ps(f_gate, "--comb-matrix", f_model, "--comb-mode", "block")
+r_gate_offmode = run_ps(f_gate, "--comb-matrix", f_model, "--comb-mode", "off")
+
+# ---------------- to_excel --with-combo ----------------
+TO = os.path.join(SKILL, "scripts", "to_excel.py")
+
+
+def run_to(*args):
+    return subprocess.run([PY, TO] + list(args), capture_output=True, text=True,
+                          encoding="utf-8")
+
+
+x_plain = os.path.join(TMP, "x_plain.xlsx")
+x_combo = os.path.join(TMP, "x_combo.xlsx")
+r_x_plain = run_to(f_A, "-o", x_plain)
+r_x_combo = run_to(f_A, "-o", x_combo, "--with-combo", f_model)
+
+
+def _cols(p):
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(p, read_only=True)
+        return [c.value for c in next(wb.active.iter_rows(min_row=1, max_row=1))]
+    except Exception:
+        return []
+
+
+cols_plain, cols_combo = _cols(x_plain), _cols(x_combo)
+
 checks = {
+    # ---- 12c 组合标注（工具已接闸门，但 opt-in） ----
+    "case_state 合法标注判 covered": st.get("TC-001") == "covered",
+    "case_state 无 facets 判 no_facets": st.get("TC-002") == "no_facets",
+    "case_state 因子名不认识判 unmapped": st.get("TC-003") == "unmapped",
+    "case_state 通配取值判 wildcard（不判死）": st.get("TC-004") == "wildcard",
+    "case_state 命中禁止组合判 illegal": st.get("TC-005") == "illegal",
+    "facet_dims 混合因子 → wild=False、unmapped=1": _W is False and _U == 1,
+    "facet_dims 展开别名到真实水平": sorted(_dims_alias[0][0][1]) == ["T5102", "T5107"],
+    "不给 --comb-matrix 时 12c 不执行": "组合标注" not in r_gate_off.stdout,
+    "给 --comb-matrix 时点名 no_facets": "no_facets" in r_gate_on.stdout,
+    "给 --comb-matrix 时点名 unmapped": "unmapped" in r_gate_on.stdout,
+    "通配取值不列进阻断清单": "TC-004·wildcard" not in r_gate_on.stdout,
+    "通配取值单独告警": "通配值" in r_gate_on.stdout,
+    "全部落在合法组合内时报通过": "全部落在合法组合内" in r_gate_ok.stdout,
+    "--comb-mode off 时不执行": "组合标注" not in r_gate_offmode.stdout,
+    "--comb-mode block 退出码 1": r_gate_blk.returncode == 1,
+
+    # ---- to_excel --with-combo ----
+    "默认导出仍 15 列（表头逐字节不变）": len(cols_plain) == 15 and "组合标注" not in cols_plain,
+    "--with-combo 追加末列「组合标注」": len(cols_combo) == 16 and cols_combo[-1] == "组合标注",
+    "--with-combo 带矩阵时校验通过": "组合标注校验通过" in r_x_combo.stdout,
+    "不加 --with-combo 时 15 列与旧版一致": cols_plain[:3] == ["用例编号", "顶级功能模块", "功能模块"],
+
     # ---- V1 反向验收（核心） ----
     "A 组 16 条全同组合 → 覆盖 3 对": d_A.get("legal_covered") == 3,
     "A 组覆盖率 3/21 = 14.3%": abs(d_A.get("coverage", 0) - 3 / 21) < 1e-9,
