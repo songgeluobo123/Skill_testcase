@@ -91,7 +91,8 @@ python scripts/comb_model.py lint comb_matrix.json --cases test_cases.json --gat
 python scripts/comb_model.py render comb_matrix.json -o 组合矩阵.md
 
 # 5) 接闸门（opt-in）：声称「正交分析法」的用例必须有合法 facets
-python scripts/prescreen.py test_cases.json --comb-matrix comb_matrix.json --comb-mode warn
+python scripts/prescreen.py test_cases.json --comb-matrix comb_matrix.json
+  # 默认已是 block；只要告警看趋势时加 --comb-mode warn，整项关掉用 off
 
 # 6) 交付：末列「组合标注」，给矩阵时会顺带校验标注是否落在合法组合内
 python scripts/to_excel.py test_cases.json -o 用例.xlsx --with-combo comb_matrix.json
@@ -171,7 +172,7 @@ Step 3.7 组合交互模型        维度：多因子 × 多水平的 2-way（�
 |---|---|---|
 | 预审 12c | `prescreen.py cases.json --comb-matrix comb_matrix.json` | 与 v1.14.1 完全一致，存量库零影响 |
 | 导出列 | `to_excel.py cases.json -o x.xlsx --with-combo comb_matrix.json` | 15 列表头逐字节不变（加则末列「组合标注」） |
-| 强度 | `--comb-mode warn\|block`（默认 `warn`） | 与 `--method-check` 分开，互不干扰 |
+| 强度 | `--comb-mode warn\|block`（**默认 `block`**；回退用 `--comb-mode warn`） | 与 `--method-check` 分开，互不干扰；默认值于 V7 抽检后提级 |
 
 12c 判据（与 `cover` 共用 `facet_dims`，**不另写一套**——否则总表说覆盖 0%、逐条说标注齐全）：
 
@@ -196,9 +197,32 @@ Step 3.7 组合交互模型        维度：多因子 × 多水平的 2-way（�
 | V2 | 生成器正确性 | 3×2×3 → ≤10 行且自检 100%；3×4×3×3（108）→ 实测 **13 行**、63/63（理论下界 12，贪心差 1） |
 | V3 | 零影响 | 不传新参数时 `prescreen` / `score` / `mutation` 输出逐字节相同 |
 | V4 | 回归 | `tests/run_all.py` 全绿，既有用例一条不改 |
-| V7 | 人工抽检 | 抽 10 条用例的 `facets` 归因，一致率 ≥8/10；否则退回只读 |
+| V7 | 人工抽检 | ✅ **10/10 通过**（2026-12-14 老大判定，`V7_人工抽检_10条_2026-12-14.xlsx`）→ 12c 默认由 `warn` 提至 `block`；原有判据仍为 <8/10 退回只读 |
 | V8 | 逃逸对齐 | `defect_audit` 的 `escaped` 缺陷若 ≥3 条落在 `missing` 组合上，方向被外部数据确认；否则降级为只读报告 |
 | V9 | **接入不误伤** | 不传 `--comb-matrix` 时 `prescreen` 输出**无**「组合标注」字样（存量零影响）；传时五态各 1 条夹具判定正确；`to_excel` 不加 `--with-combo` 仍 15 列 |
+
+---
+
+## 8b. V7 人工抽检结论（2026-12-14，10/10 通过）
+
+从 T5102 真实库 1705 条按五层分层抽 10 条（seed `20261214`，可复跑 `skill_research/_exp/v7_sample.py`），
+逐条判「归因是否正确」——**10 条全对**，因此把 12c 默认强度从 `warn` 提到 `block`。
+两条当场定下的口径写在这里，**防止下次被当成 bug"修掉"**：
+
+1. **正文只写一端，不推翻 `covers` 展开。** `TC-自由跑-036` 三列写「公共」、前置只写「竖屏握持」，
+   工具展开成 T5102+T5107，判**对**。理由：「公共」本身是"两端都测"的声明，正文只描述其中一端的
+   操作细节属写法问题，不是漏测。→ **不要**因为正文单端就把 `covers` 判成多算。
+2. **正文出现模型外机型（如 T5105）属「模型缺水平」，不是「归因错」。** `TC-训练记录-108` 正文写
+   T5102 与 T5105，模型只有 T5102/T5107；工具读不到正文语义，这条判不了错，但它暴露真实盲区：
+   `设备型号` 这一维必须把库里会出现的机型**列全**，否则该机型参与的组合永远不进缺口清单。
+   → 建模型时按机型清单展开，不要只写「公共 / 竖屏专项 / 横屏专项」三个别名。
+
+**顺带证伪的两件事**（比 10/10 更值钱）：
+- 真实库的三维模型若用**用例列自身取值**派生，1705 条会 100% covered、缺列 0、通配 0 —— 那是循环论证。
+  要算可信覆盖率，模型必须来自需求/业务声明。
+- 抽样脚本自己被抽检了一次：线索词漏了「横竖屏」，把一条正例误判成"公共单端"。
+  → 任何"自动判正确性"的脚本，第一次上真实数据都要先被人核一遍判据本身。
+
 
 ---
 

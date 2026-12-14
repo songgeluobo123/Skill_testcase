@@ -228,6 +228,16 @@ r_gate_on = run_ps(f_gate, "--comb-matrix", f_model)
 r_gate_ok = run_ps(f_gate_ok, "--comb-matrix", f_model)
 r_gate_blk = run_ps(f_gate, "--comb-matrix", f_model, "--comb-mode", "block")
 r_gate_offmode = run_ps(f_gate, "--comb-matrix", f_model, "--comb-mode", "off")
+r_gate_warn = run_ps(f_gate, "--comb-matrix", f_model, "--comb-mode", "warn")
+
+
+def _gate_line(out, prefix):
+    """取某一行结论并判断它落在 ✗ 阻断区还是 ! 告警区。"""
+    for line in out.split("\n"):
+        s = line.strip()
+        if "没有落地组合" in s:
+            return s.startswith(prefix)
+    return False
 
 # ---------------- to_excel --with-combo ----------------
 TO = os.path.join(SKILL, "scripts", "to_excel.py")
@@ -272,6 +282,11 @@ checks = {
     "全部落在合法组合内时报通过": "全部落在合法组合内" in r_gate_ok.stdout,
     "--comb-mode off 时不执行": "组合标注" not in r_gate_offmode.stdout,
     "--comb-mode block 退出码 1": r_gate_blk.returncode == 1,
+    # V7 人工抽检 10/10 归因正确（2026-12-14）后把默认强度从 warn 提到 block：
+    # 这两条锁定"默认已是 block"，以及"一个参数就能退回仅告警"——否则默认值被改回去没人发现。
+    "12c 默认即 block（no_facets 进 ✗ 阻断区）": _gate_line(r_gate_on.stdout, "✗"),
+    "--comb-mode warn 退回仅告警（不进 ✗ 区）": (
+        _gate_line(r_gate_warn.stdout, "!") and not _gate_line(r_gate_warn.stdout, "✗")),
 
     # ---- to_excel --with-combo ----
     "默认导出仍 15 列（表头逐字节不变）": len(cols_plain) == 15 and "组合标注" not in cols_plain,

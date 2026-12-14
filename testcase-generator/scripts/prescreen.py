@@ -34,8 +34,11 @@ prescreen.py — 测试用例质量预审器（正式生成前的 14 项闸门�
       判定表法/正交分析法→步骤须含≥2 个条件维度
   12c. 组合标注（M2c · **opt-in**）：`--comb-matrix` 指向 Step 3.7 组合矩阵时才启用。
       声称「正交分析法」的用例必须写 facets 且落在合法组合内——`no_facets` / `unmapped`
-      / `illegal` 判虚标，通配取值只告警（无法归因 ≠ 编造）。不传参数本项不执行，
-      存量库零影响；判据与 `comb_model.py` 共用 `facet_dims`，不另写一套。
+      / `illegal` 判虚标，通配取值只告警（无法归因 ≠ 编造）。**默认 block**（--comb-mode
+      warn 可回退为仅告警）；不传 --comb-matrix 本项整段不执行，存量库零影响——存量库
+      没有 design_method 列、正文也无「正交」表述，实测 0 命中。
+      判据与 `comb_model.py` 共用 `facet_dims`，不另写一套。
+      提级依据：V7 人工抽检 10/10 归因正确（2026-12-14 老大判定），覆盖率分子分母可采信。
   13. 需求级场景配额（M6）：每条**需求**至少 1 条异常/边界用例（模块级第 9 项的向下钻取，
       防"大模块掩盖小需求"）
   14. 范围性用例（M4 兜底）：步骤含 逐一/依次/分别/遍历… 且并列 ≥--range-min-objs 个对象、
@@ -522,9 +525,9 @@ def main():
                          "**opt-in**：给了才启用第 12c 项，对声称「正交分析法」的用例改判——"
                          "必须写 facets 且落在合法组合内；不给则维持 v1.15.0 旧判据，"
                          "存量库零影响")
-    ap.add_argument("--comb-mode", choices=["off", "warn", "block"], default="warn",
-                    help="第12c项组合标注校验强度（默认 warn）。"
-                         "只在给了 --comb-matrix 时生效；拒绝标注比判死安全")
+    ap.add_argument("--comb-mode", choices=["off", "warn", "block"], default="block",
+                    help="第12c项组合标注校验强度（**默认 block**：V7 抽检 10/10 归因正确后提级）。"
+                         "只在给了 --comb-matrix 时生效；要回退成仅告警加 --comb-mode warn")
     ap.add_argument("--ui-cover-min", type=float, default=0.1,
                     help="第9b项：模块 UI 族用例占比下限（默认 0.1；优秀库页面交互型模块 47%%~88%%，"
                          "设备/流程类 30%%+，纯后台模块可为 0 走豁免）")
