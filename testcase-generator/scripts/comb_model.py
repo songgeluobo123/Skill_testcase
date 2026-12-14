@@ -84,6 +84,8 @@ WILDCARD_WORDS = {
 MAX_FACTORS = 7
 MIN_FACTORS = 2
 
+# 产物 JSON 的**格式版本**，不是技能版本：`dump_model()` 写进模型文件供下游判别结构。
+# 字段结构不变就不要跟着 CHANGELOG 往上改（1.15.1–1.15.4 都是脚本/文档变更，格式未变）。
 VERSION = "1.15.0"
 
 
@@ -273,9 +275,14 @@ class Model(object):
                               for k, v in c.items())]
         return out
 
-    @staticmethod
-    def _tups(values, strength):
-        present = [k for k in values]
+    def _tups(self, values, strength):
+        """生成因子对，键序**一律按模型声明顺序**，与调用方 dict 的书写顺序无关。
+
+        不能写成 `[k for k in values]`：用例 facets 的键序由 JSON 书写顺序决定，
+        模型侧由 factors 顺序决定，两边不一致时同一对永远匹配不上，覆盖率会静默掉档
+        （实测同一批 1705 条：键序不同 47.2% / 一致 75.0%，且不报任何错）。
+        """
+        present = [k for k in self.names if k in values]
         out = set()
         for combo in itertools.combinations(present, strength):
             out.add(tuple((k, values[k]) for k in combo))

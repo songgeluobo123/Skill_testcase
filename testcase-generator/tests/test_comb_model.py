@@ -169,6 +169,17 @@ r_badmodel = write("bad.json", "{not json")
 r_bad = run("lint", r_badmodel)
 r_render = run("render", f_matrix)
 
+# ---------------- facets 键序无关（v1.15.4 修的真实缺陷）----------------
+# 用例 facets 的 JSON 键序与模型 factors 顺序不一致时，同一对永远匹配不上：实测真实库
+# 1705 条，键序不同 47.2%、一致 75.0%，且不报任何错（静默掉档）。_tups 改为按模型顺序排序后消除。
+_d = json.load(io.open(f_C, encoding="utf-8"))
+_src_cases = _d["cases"] if isinstance(_d, dict) else _d
+_rev_cases = [{"id": c["id"],
+               "facets": {k: c["facets"][k] for k in reversed(list(c["facets"]))},
+               "module": c.get("module", "")} for c in _src_cases]
+f_C_rev = write("cases_ofat_rev.json", {"cases": _rev_cases})
+_, d_C_rev = cover_json(f_C_rev)
+
 # ---------------- 12c 组合标注：facet_dims / case_state 五态 ----------------
 # 这一段是「工具接进闸门」的唯一证据链：case_state 判单条、analyze 判总量，
 # 两者共用 facet_dims。若它们各写一套归一化规则，必然出现
@@ -396,6 +407,11 @@ checks = {
     "render 输出全部行 ID": all(r["comb_id"] in r_render.stdout for r in mat.get("rows", [])),
     "render 含因子对宇宙与合法对数": "因子对宇宙" in r_render.stdout,
     "render 提醒生成行≠用例": "生成行 ≠ 用例" in r_render.stdout,
+
+    # ---- facets 键序无关（v1.15.4）----
+    "键序反转后覆盖率不变": d_C_rev.get("coverage") == d_C.get("coverage"),
+    "键序反转后缺口集合不变": d_C_rev.get("missing") == d_C.get("missing"),
+    "键序反转后有覆盖（不是全掉成 0）": (d_C_rev.get("legal_covered") or 0) > 0,
 }
 
 print("--- 断言 ---")
