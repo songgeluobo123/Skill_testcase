@@ -205,8 +205,8 @@ def main():
         npr = dump("npr.json", noP_rules, td)
         npc = dump("npc.json", {"cases": noP_cases}, td)
         code_np, _, log_np = run([npc, npr, "--mut-gate", "p0"], td)
-        check("B9 无 P0 规则时 p0 模式不静默空转（退出码 0 + 告警）",
-              code_np == 0 and "没有 P0 规则" in log_np, f"退出码 {code_np}")
+        check("B9 无 P0 规则时 p0 模式不静默空转（缺少优先级退出码 1）",
+              code_np == 1 and "缺少需求或契约优先级" in log_np, f"退出码 {code_np}")
 
         vague_rules = [{"id": "R-902", "module": "空话", "priority": "P2",
                         "text": "整体体验流畅，交互友好"}]

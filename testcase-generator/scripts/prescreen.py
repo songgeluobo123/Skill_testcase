@@ -149,7 +149,24 @@ VALID_TEST_TYPES = (
     # 跨族通用
     "功能测试", "数据测试", "等价类测试",
 )
+def strip_display_literals(text):
+    # 只剔除明确“显示/展示/文案/文本”后的逐字引文；不屏蔽普通主观预期。
+    text = re.sub(r'(显示|展示|文案|文本)[^\n「“]{0,20}[「“][^」”\n]*[」”]', lambda m: m.group(1) + '逐字引文', text)
+    # 德语日期中的句点不是步骤序号；必须同时匹配月份和年份。
+    return re.sub(r'\b\d{1,2}\.\s+(?:Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember)\s+\d{4}\b', '日期文本', text)
+
 TT_ALIAS = {
+    '兼容性测试': '兼容测试',
+    '安全测试': '安全性测试',
+    '稳定性测试': '可靠性测试',
+    '数据一致性测试': '数据测试',
+    '业务测试': '功能测试',
+    '网络测试': '可靠性测试',
+    '并发测试': '性能测试',
+    '国际化测试': '兼容测试',
+    '埋点测试': '接口测试',
+    '日志测试': '接口测试',
+
     "功能": "功能测试", "异常": "异常测试", "边界": "边界测试", "权限": "权限测试",
     "兼容": "兼容测试", "性能": "性能测试", "接口": "接口测试", "主流程": "主流程测试",
     "UI": "UI测试", "界面": "界面交互测试", "交互": "界面交互测试", "数据": "数据测试",
@@ -733,7 +750,7 @@ def main():
         if not exp.strip():
             vague.append((cid, "预期为空"))
             continue
-        hit = [w for w in UNJUDGEABLE_WORDS if w in exp]
+        hit = [w for w in UNJUDGEABLE_WORDS if w in strip_display_literals(exp)]
         if hit:
             vague.append((cid, "/".join(hit[:3])))
             continue
@@ -813,7 +830,7 @@ def main():
             if not body.strip():
                 continue
             bad = [(i, ln.strip()) for i, ln in enumerate(body.split("\n"), 1)
-                   if len(INLINE_STEP_RE.findall(BRACKET_RE.sub("", ln))) >= 2]
+                   if len(INLINE_STEP_RE.findall(BRACKET_RE.sub("", strip_display_literals(ln)))) >= 2]
             if bad:
                 inline_steps.append((cid, field, bad[0][1]))
 

@@ -232,7 +232,7 @@ def audit(cases, rules, top=3, threshold=0.08, module_min=DEFAULT_MODULE_MIN):
     for c in cases:
         cid = str(c.get("id", "")) or "(无编号)"
         explicit = [t.strip() for t in str(c.get("coverage_rule", "")).split(";")
-                    if re.fullmatch(r"R-\d+", t.strip()) and t.strip() in rule_by_id]
+                    if t.strip() in rule_by_id]
         if explicit:
             for rid in explicit:
                 hit_count[rid] += 1
@@ -376,7 +376,7 @@ def build_rtm(cases, rules, threshold=0.08, top=3):
         cid = str(c.get("id", "")).strip() or f"(无编号-{id(c)})"
         case_by_id[cid] = c
         explicit = [t.strip() for t in str(c.get("coverage_rule", "")).split(";")
-                    if re.fullmatch(r"R-\d+", t.strip()) and t.strip() in rule_by_id]
+                    if t.strip() in rule_by_id]
         strong = list(dict.fromkeys(explicit))
         weak = []
         if not strong:

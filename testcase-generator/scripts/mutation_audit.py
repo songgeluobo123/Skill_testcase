@@ -282,10 +282,14 @@ def apply_contract(rules, contract, max_per_rule=DEFAULT_MAX_PER_RULE):
             })
             continue
 
+        r = dict(r)
+        priorities = [str(x.get("priority") or "").upper() for x in usable]
+        if r.get("priority") not in ("P0", "P1", "P2", "P3"):
+            r["priority"] = min((v for v in priorities if v in ("P0", "P1", "P2", "P3")), default="")
         segs = []
         for x in usable:
             parts = [str(x.get("text") or "").strip()]
-            for k in ("trigger", "threshold"):
+            for k in ("trigger", "observe", "threshold"):
                 v = str(x.get(k) or "").strip()
                 if v and v not in parts[0]:
                     parts.append(v)
@@ -295,7 +299,7 @@ def apply_contract(rules, contract, max_per_rule=DEFAULT_MAX_PER_RULE):
                 "status": str(x.get("status") or "").strip(),
                 "kind": list(x.get("kind") or []),
             })
-        if len(segs) > 1 or len(rows) > 1:
+        if segs:
             seg_map[rid] = segs
             rr = dict(r)
             rr["_orig_text"] = r.get("text", "")
@@ -725,8 +729,8 @@ def audit(cases, rules, max_per_rule=DEFAULT_MAX_PER_RULE, semantic=None,
     for x in rule_rows:
         # P0 不可测量 = 未验证。P0 是发布门禁，不允许"测不了"就默认过关。
         if x["priority"] == "P0" and x["score"] is None and not x["accepted"]:
-            msg = (f"{x['id']} 为 P0 但不可测量（**需求侧问题**：规则抽不出判别要素；"
-                   f"不是用例缺陷，补需求结构化后重跑）")
+            msg = (f"{x['id']} 为 P0 但不可测量（**算子证据不足**：当前算子抽不出判别要素；"
+                   f"需核对需求可测性及算子能力，不能据此认定用例无缺陷）")
             fails.append(msg)
             p0_fails.append(msg)
     for x in scored:
@@ -889,13 +893,13 @@ def render_markdown(res, cases_path, reqs_path, scope="expected"):
             a(f"| {x['id']} | {shown}{more} | 补 `coverage_rule` 或复核是否误挂 |")
         a("")
 
-    a("## 五、不可测量规则（需求侧问题，不计入全局变异得分）")
+    a("## 五、不可测量规则（当前工具证据不足，不计入全局变异得分）")
     a("")
     if res.get("rule_quality_unmeasurable"):
-        a(f"> 本节 {len(res['rule_quality_unmeasurable'])} 条规则的根因在**需求文本**"
+        a(f"> 本节 {len(res['rule_quality_unmeasurable'])} 条规则需复核**需求文本与算子支持范围**"
           f"（既无数值、也无边界方向/否定/可观测动作），不是用例写得差——"
           f"它们**不进全局得分分母**（分母只含可测规则 {res.get('scored_rules', 0)} 条）。")
-        a("> 处理顺序：先补需求结构化 → 再谈补用例。反过来做只会写出无判别力的用例。")
+        a("> 处理顺序：先判断缺的是需求判据还是算子能力，再补结构化断言或有审查依据的语义变异体；不得自动豁免。")
         a("")
     if not res["unmeasurable"]:
         a("- 无。")
@@ -1093,6 +1097,10 @@ def main():
             print(f"[警告] 强度未达标（warn 模式不阻断）：{'; '.join(res['fails'])}", file=sys.stderr)
         return 0
     if args.mut_gate == "p0":
+        missing = [r["id"] for r in rules if r.get("priority") not in ("P0", "P1", "P2", "P3")]
+        if missing:
+            print("[阻断] P0 判定缺少需求或契约优先级：" + ", ".join(missing), file=sys.stderr)
+            return 1
         if not res.get("p0_rules"):
             # 没有 P0 规则时 p0 模式会静默变成"什么都不拦"——这比明确失败更危险，
             # 所以必须显式告警，让使用者知道闸门这次是空转的。

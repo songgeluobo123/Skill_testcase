@@ -106,11 +106,11 @@ r = run(ok_tt, "tt_ok")
 check("9c 合法类型（含短写归一）→ 通过", "test_type 不在值域内" not in r.stdout,
       r.stdout[-500:])
 
-bad_tt = [mk("TC-I-001", "订单", "稳定性测试"), mk("TC-I-002", "订单", "功能测试")]
+bad_tt = [mk("TC-I-001", "订单", "自造无效测试"), mk("TC-I-002", "订单", "功能测试")]
 r = run(bad_tt, "tt_bad")
-check("9c 自造类型（稳定性测试）→ 拦截并点名",
+check("9c 自造类型（自造无效测试）→ 拦截并点名",
       "test_type 不在值域内" in r.stdout and "TC-I-001" in r.stdout
-      and "稳定性测试" in r.stdout, r.stdout[-600:])
+      and "自造无效测试" in r.stdout, r.stdout[-600:])
 check("9c 拦截为 fail（阻断）", r.returncode == 1, f"exit={r.returncode}")
 
 r = run(bad_tt, "tt_off", extra=["--ttype-mode", "off"])
