@@ -148,18 +148,43 @@ def status_block(verbose=True):
     print("\n=== 三端状态 ===")
 
     # ① GitHub
-    head = git("rev-parse", "HEAD").stdout.strip()[:7]
+    # fetch 走代理容易 502（schannel/connect tunnel）；fetch 失败时本地 origin/main 会停在旧值，
+    # 把刚推送成功的提交误报成「落后/待推送」。用 ls-remote 兜底：它同样走网络但更轻，
+    # 且拿到的是远端真实 HEAD —— 比陈旧 ref 可信。
+    head = git("rev-parse", "HEAD").stdout.strip()
+    head7 = head[:7]
     msg = git("log", "-1", "--format=%s").stdout.strip()
-    git("fetch", "origin", "-q")
-    remote = git("rev-parse", "origin/main").stdout.strip()[:7]
-    behind = git("rev-list", "--count", "HEAD..origin/main").stdout.strip()
-    ahead = git("rev-list", "--count", "origin/main..HEAD").stdout.strip()
+    fetch_ok = git("fetch", "origin", "-q").returncode == 0
+    ls = git("ls-remote", "origin", "main")
+    for _i in range(2):                      # 代理抖动：ls-remote 失败再试两次
+        if ls.returncode == 0 and ls.stdout.strip():
+            break
+        time.sleep(2)
+        ls = git("ls-remote", "origin", "main")
+    remote_full = ls.stdout.split()[0].strip() if (ls.returncode == 0 and ls.stdout.strip()) else ""
+
+    if fetch_ok and remote_full:
+        behind = git("rev-list", "--count", "HEAD..origin/main").stdout.strip() or "?"
+        ahead = git("rev-list", "--count", "origin/main..HEAD").stdout.strip() or "?"
+    elif remote_full:
+        # fetch 失败：只能比 sha，算不出精确 ahead/behind
+        behind = ahead = "0" if remote_full == head else "?"
+    else:
+        behind = ahead = "?"
+
+    remote = remote_full[:7] if remote_full else "?"
+    if not fetch_ok and remote_full:
+        note = "（fetch 失败，远端值来自 ls-remote）"
+    elif not fetch_ok:
+        note = "（fetch 且 ls-remote 均失败，远端状态未知）"
+    else:
+        note = ""
 
     # ② 本地端（克隆）
     dirty = len([x for x in git("status", "--porcelain").stdout.splitlines() if x.strip()])
 
-    print(f"  ① GitHub      {remote}")
-    print(f"  ② 本地克隆    {head}  {msg[:48]}")
+    print(f"  ① GitHub      {remote}{note}")
+    print(f"  ② 本地克隆    {head7}  {msg[:48]}")
     print(f"     落后 {behind} / 待推送 {ahead} / 未提交 {dirty} 个文件")
 
     # ③ 使用端
@@ -183,8 +208,16 @@ def status_block(verbose=True):
             if diff:
                 print(f"      内容不同: {diff[:5]}")
 
-    aligned = (diffs_total == 0 and behind == "0" and ahead == "0" and dirty == 0)
-    return aligned, int(ahead or 0), diffs_total
+    # 远端与本地同 sha 即视为无落后/待推送（fetch 失败场景也成立）
+    same = bool(remote_full) and remote_full == head
+    if same:
+        behind = ahead = "0"
+    aligned = (diffs_total == 0 and behind == "0" and str(ahead) == "0" and dirty == 0)
+    try:
+        ahead_n = int(ahead) if ahead.isdigit() else 0
+    except Exception:
+        ahead_n = 0
+    return aligned, ahead_n, diffs_total
 
 
 # ---------------------------------------------------------------- 推送
