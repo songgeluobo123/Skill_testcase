@@ -109,13 +109,15 @@ def main():
                 add("ERROR", "A 引用完整性", f"{base} 引用了不存在的文件 `{rel}`")
 
     # ---------- B 索引完整性 ----------
+    # v1.17.0 起 SKILL.md 精简为入口，资源清单移入 references/resources.md —— 两处任一含即算已索引
     skill_md = corpus.get(os.path.join(SKILL, "SKILL.md"), "")
+    idx_text = skill_md + "\n" + corpus.get(os.path.join(SKILL, "references", "resources.md"), "")
     for f in refs:
-        if f not in skill_md:
-            add("WARN", "B 索引完整性", f"`references/{f}` 未出现在 SKILL.md 的资源清单中")
+        if f not in idx_text:
+            add("WARN", "B 索引完整性", f"`references/{f}` 未出现在 SKILL.md / resources.md 的资源清单中")
     for f in scripts:
-        if f not in skill_md:
-            add("WARN", "B 索引完整性", f"`scripts/{f}` 未出现在 SKILL.md 的资源清单中")
+        if f not in idx_text:
+            add("WARN", "B 索引完整性", f"`scripts/{f}` 未出现在 SKILL.md / resources.md 的资源清单中")
 
     # ---------- C 计数一致性 ----------
     readme = corpus.get(os.path.join(SKILL, "README.md"), "")
@@ -163,12 +165,18 @@ def main():
         src = read(os.path.join(SKILL, "scripts", f))
         script_args[f] = set(re.findall(r'add_argument\(\s*"(--[A-Za-z0-9\-]+)"', src))
     # 只在"成对出现"的段落里校验：文档里 `脚本名 ... --参数`
+    # v1.17.0 修：只在本句内归属（遇到「。」「；」截断）——此前 400 字窗口会把下一句的
+    # `--design-plan`（prescreen 的参数）算到上一句的 design_plan.py 头上，误报 5 个 ERROR。
     for p, text in corpus.items():
         base = os.path.basename(p)
         for m in re.finditer(r"([a-z_]+\.py)([^\n`]{0,400})", text):
             script, tail = m.group(1), m.group(2)
             if script not in script_args:
                 continue
+            tail = re.split(r"[。；]", tail)[0]
+            nxt = re.search(r"[a-z_]+\.py", tail)      # 同句出现下一个脚本名 → 归属切换，后面的参数不算本脚本的
+            if nxt:
+                tail = tail[:nxt.start()]
             for flag in set(re.findall(r"(--[a-z0-9\-]+)", tail)):
                 if flag not in script_args[script]:
                     add("ERROR", "F CLI 参数", f"{base}: `{script} {flag}` —— 该脚本无此参数")

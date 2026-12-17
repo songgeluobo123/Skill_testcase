@@ -1,5 +1,8 @@
 # 输出格式规范（Excel 15 列模板，v1.11.5 优秀库对齐）
 
+新编 JSON 额外保存 point_id（设计计划的点编号）。coverage_rule 为单个主需求 ID，design_method 为一个主方法，invalid_fields 仅列有意无效的输入字段。用例步骤和预期用换行字符串。详见 delivery.md。这些设计信息留在 JSON，不添加到默认 Excel 的 15 列。
+
+
 Step 6 的强制主产物是 `.xlsx`，列定义如下。**打开即测试用例，无需二次整理。**
 
 > 本文件只定义**列的容器与 JSON 字段映射**。每列"怎么写"（标题/前置/步骤/预期的写法与红线）见 `case_design.md` 四字段规范与 `naming_rules.md`，优先级口径见 `case_design.md` / `priority_p0_p3.md`，避免在此重复规定写法。

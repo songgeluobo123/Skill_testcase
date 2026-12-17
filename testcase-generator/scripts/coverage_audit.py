@@ -449,6 +449,10 @@ ORPHAN_HEADERS = ["孤儿用例编号", "模块", "用例名称", "说明"]
 
 def append_rtm_sheet(wb, rtm):
     """把双向追溯矩阵写入工作簿的「需求追溯」sheet（作为第二个 sheet；已存在则重建）。"""
+    if __package__:
+        from .xlsx_util import append_data
+    else:
+        from xlsx_util import append_data
     from openpyxl.styles import Alignment, Font, PatternFill
 
     name = "需求追溯"
@@ -471,7 +475,7 @@ def append_rtm_sheet(wb, rtm):
         "全覆盖": PatternFill("solid", fgColor="C6EFCE"),
     }
     for r in rtm["rules"]:
-        ws.append([r["id"], r["module"], r["text"], r["priority"], r["status"],
+        append_data(ws, [r["id"], r["module"], r["text"], r["priority"], r["status"],
                    r["case_count"], "；".join(r["cases"]), r["gap"]])
         for cell in ws[ws.max_row]:
             cell.alignment = wrap
@@ -488,7 +492,7 @@ def append_rtm_sheet(wb, rtm):
         cell.alignment = wrap
     if rtm["orphans"]:
         for o in rtm["orphans"]:
-            ws.append([o["id"], o["module"], o["title"],
+            append_data(ws, [o["id"], o["module"], o["title"],
                        "无 coverage_rule，且文本/模块均未匹配到需求"])
             for cell in ws[ws.max_row]:
                 cell.alignment = wrap
@@ -505,7 +509,7 @@ def append_rtm_sheet(wb, rtm):
             cell.font = head_font
             cell.alignment = wrap
         for o in rtm["weak_only"]:
-            ws.append([o["id"], o["module"], o["title"], "、".join(o["hint"])])
+            append_data(ws, [o["id"], o["module"], o["title"], "、".join(o["hint"])])
             for cell in ws[ws.max_row]:
                 cell.alignment = wrap
 

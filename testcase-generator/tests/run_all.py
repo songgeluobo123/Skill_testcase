@@ -103,9 +103,9 @@ def main():
             n_fail = 1
         total_pass += n_pass
         total_fail += n_fail
-        flag = "OK  " if r.returncode == 0 else "FAIL"
+        flag = "FAIL" if n_fail else "OK  "
         print(f"[{flag}] {fn:32s} pass={n_pass:3d} fail={n_fail}")
-        if r.returncode != 0:
+        if n_fail:
             failed_files.append(fn)
             for l in out.split("\n"):
                 if l.startswith("FAIL") or "Error" in l or "错误" in l:

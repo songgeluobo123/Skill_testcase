@@ -105,6 +105,8 @@ def rules(s):
         # ---- references 数 ----
         ("README.md", r"参考文档（(?P<n>\d+) 篇）", R),
         ("README.en.md", r"Reference docs \((?P<n>\d+) files\)", R),
+        ("README.md", r"方法论与规范（(?P<n>\d+) 篇", R),
+        ("README.en.md", r"Methodology & specs \((?P<n>\d+) files", R),
         # ---- 矩阵规则数 ----
         ("SKILL.md", r"lint 规则 L1[–\-]L(?P<n>\d+)", M),
         ("references/equivalence_matrix.md", r"L1[–\-]L(?P<n>\d+)", M),

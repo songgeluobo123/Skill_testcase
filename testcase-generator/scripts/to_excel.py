@@ -264,6 +264,10 @@ def _set_widths(ws, widths):
 def build_workbook(cases, legacy=False, with_env=False, with_remark=False,
                    with_defect=False, split=True, with_state=False, with_contract=False,
                    with_combo=False):
+    if __package__:
+        from .xlsx_util import append_data
+    else:
+        from xlsx_util import append_data
     wb = Workbook()
     ws = wb.active
     ws.title = "功能测试用例"
@@ -289,7 +293,7 @@ def build_workbook(cases, legacy=False, with_env=False, with_remark=False,
                 row = row + [contract_to_str(c.get("contract_id") or c.get("rule_contract"))]
             if with_combo:
                 row = row + [combo_to_str(c.get("facets"))]
-            ws.append(row)
+            append_data(ws, row)
         _set_widths(ws, widths)
     else:
         cols = COLUMNS + tail_cols
@@ -306,7 +310,7 @@ def build_workbook(cases, legacy=False, with_env=False, with_remark=False,
                 row = row + [contract_to_str(c.get("contract_id") or c.get("rule_contract"))]
             if with_combo:
                 row = row + [combo_to_str(c.get("facets"))]
-            ws.append(row)
+            append_data(ws, row)
         _set_widths(ws, widths)
     for row in ws.iter_rows(min_row=2):
         for cell in row:
@@ -348,7 +352,10 @@ def main():
                     help="追加「组合标注」列（Step 3.7 用例的 facets，如 设备端=手环；网络=断网）。"
                          "给矩阵路径时会顺带校验标注是否落在合法组合内；"
                          "**不加则列数与表头与旧版完全一致**")
+    ap.add_argument("--design-plan",help="与 --with-rtm 同用，按确认的计划点核对并导出")
     args = ap.parse_args()
+    if args.design_plan and not args.with_rtm:
+        ap.error("--design-plan 需要 --with-rtm")
 
     if not HAS_OPENPYXL:
         print("[错误] 缺少依赖 openpyxl，无法导出 Excel。装法: pip install openpyxl",
@@ -479,12 +486,19 @@ def main():
         try:
             import coverage_audit
             rules = coverage_audit.load_rules(args.with_rtm)
-            rtm = coverage_audit.build_rtm(cases, rules)
+            if args.design_plan:
+                from design_plan import load_plan, planned_rtm
+                rtm = planned_rtm(cases, rules, load_plan(args.design_plan))
+            else:
+                rtm = coverage_audit.build_rtm(cases, rules)
             coverage_audit.append_rtm_sheet(wb, rtm)
             print(f"[✓] 需求追溯 sheet 已追加（全覆盖 {rtm['summary']['full']} / "
                   f"部分 {rtm['summary']['partial']} / 未覆盖 {rtm['summary']['uncovered']} / "
                   f"孤儿 {rtm['summary']['orphans']}）")
         except Exception as e:
+            if args.design_plan:
+                print(f"[错误] 需求追溯失败，停止导出: {e}", file=sys.stderr)
+                return 1 if isinstance(e, ValueError) else 2
             print(f"[警告] 需求追溯 sheet 生成失败: {e}", file=sys.stderr)
     if args.with_combo:
         # 给了矩阵路径就顺带校验：标注的 facets 是否落在模型的合法组合内。

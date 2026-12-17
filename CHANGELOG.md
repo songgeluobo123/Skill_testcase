@@ -2,6 +2,36 @@
 
 本文件记录 Skills 仓库（WorkBuddy 技能集合）的发布历史。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [1.17.0] - 2026-12-17
+
+> 主题：**SKILL.md 精简为入口 + 设计计划（design_plan）接入 + 文档重组**（使用端更新，本次同步入库）。
+> 回归 **605 → 651** 全绿；doc_stats 一致（references 31 篇 / scripts 26 个 / 预审 14 项）。
+
+### 文档结构重组
+
+- **`SKILL.md` 80770 → 6465 字节（48 行）**：改薄入口——「用户目标 → 执行范围」六行决策表 + 阶段一（确认需求和范围）/ 阶段二（按失效风险设计用例）/ 交付判定 / 按需查阅。
+- **新增 5 篇 references**：
+  - `intake.md` — 需求分析与规则契约（Step 1 / Step 1.5）
+  - `modeling.md` — 测试点与模型（Step 2–3、核心方法论、功能点定义）
+  - `delivery.md` — 用例设计与交付（Step 4–6、设计计划 JSON、质量门禁顺序）
+  - `resources.md` — 脚本与文档索引（取代原 SKILL.md 的 Resources 列表）
+  - `troubleshooting.md` — 排障记录（原「门禁排障速查」）
+- 原 SKILL.md 中的 Step 详述 / 方法论 / 资源清单 / 排障速查拆入上述文件；`analysis_gate.md` / `case_design.md` / `test_methods.md` / `testpoint_checklist.md` / `workflow.md` 等同步精简。
+- 新增 **`scripts/design_plan.py`**（按确认的测试点核对设计证据；可展开数值闭区间的三值边界）+ `tests/test_design_plan.py` + `tests/test_excel_literals.py`。
+
+### 脚本
+
+- `scripts/prescreen.py`：新增 **`--design-plan`**（新用例按设计计划逐点核对，优先级比例仅提示；须同时给 `--requirement-rules`）。
+- `scripts/score_testcases.py` / `doc_stats.py` / `to_excel.py` / `xlsx_util.py` / `coverage_audit.py` / `tests/run_all.py`：适配新结构（计数 references 31 / scripts 26；xlsx 读取与预审口径调整）。
+
+### 维护适配（本次同步时修）
+
+- `tools/skill_selfcheck.py`：
+  - B 索引完整性兼容 `references/resources.md`（SKILL.md 精简后索引外置，两处任一含即算已索引）；
+  - F CLI 参数检查**只在本句内归属**（遇「。」「；」或同句下一个 `.py` 名截断）——修 5 个误报 ERROR（此前把下一句的 `--design-plan` 归到 `design_plan.py`、`--matrix*` 归到 `rule_contract.py`）。
+- `README.md` 第 3 行补明 `prescreen.py --design-plan` 主语；`references/resources.md` 补 `input_readiness.py` 索引。
+- 验证：`skill_selfcheck --skill <使用端>` **0 ERROR / 0 WARN**；使用端回归 **651/651**；`doc_stats --check` 一致。
+
 ## [1.16.0] - 2026-12-16
 
 > 主题：**存量库证据与正式放行（政策段）+ 类型别名扩展 + 覆盖/变异审计修复**。

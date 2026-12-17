@@ -1,5 +1,8 @@
 # testcase-generator · Test Case Generation Skill
 
+For new cases, follow SKILL.md and references/delivery.md. Generate a draft with scripts/design_plan.py and run prescreen.py with --design-plan. The historical quotas below describe legacy checks.
+
+
 > A WorkBuddy skill that turns a PRD / UI design image / XMind requirements into executable test cases (10-column Excel as the main artifact).
 
 [中文文档](README.md)
@@ -56,7 +59,7 @@ testcase-generator/
 ├── README.md                # Chinese documentation
 ├── README.en.md             # English documentation
 ├── LICENSE                  # MIT
-├── references/              # Methodology & specs (26 files; organized by layer below, physically flat)
+├── references/              # Methodology & specs (31 files; organized by layer below, physically flat)
 │   ├── analysis_gate.md      # ★ analysis gate & hard constraints (two phases + STOP & ASK + H1–H5 + 8-section report incl. testability rate)
 │   ├── rule_contract.md      # ★ rule contract (mandatory Step 1.5): 4 slots + tri-state U1–U5 + three denominators
 │   ├── case_design.md        # ★ sole authority for case authoring: design principles + 4-field spec + type mapping + priority + granularity
@@ -80,7 +83,7 @@ testcase-generator/
 │   ├── defect_loop.md        # ★Defect loop (real-defect layer): escape gap G4 + gap classes + backfill order
 │   ├── workflow.md           # Quality-assurance overview (seven gates + one retrospective + accelerators)
 │   └── memory_mechanism.md   # Memory mechanism
-└── scripts/                 # Executable scripts (25, Python 3.13/3.14)
+└── scripts/                 # Executable scripts (26, Python 3.13/3.14)
     ├── extract_requirements.py  # Step1 extract requirement rule list
     ├── map_coverage.py          # Case ↔ requirement coverage mapping
     ├── prescreen.py             # Quality prescreen gate (14 checks)

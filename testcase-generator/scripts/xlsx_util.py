@@ -49,3 +49,15 @@ def sheet_rows(ws, max_col=None):
         if any(v not in (None, "") for v in row):
             out.append(row)
     return out
+
+
+def append_data(ws, values):
+    """原样写入测试文本，避免 openpyxl 将 = 开头的输入或 #N/A 转成公式或错误。"""
+    from openpyxl.cell import Cell
+    def literal(value):
+        if not isinstance(value, str):
+            return value
+        cell = Cell(ws, value=value)
+        cell.data_type = "s"
+        return cell
+    ws.append([literal(value) for value in values])

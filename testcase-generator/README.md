@@ -1,5 +1,8 @@
 # testcase-generator · 测试用例生成技能
 
+新版用例生成请从 SKILL.md 和 references/delivery.md 开始。先用 scripts/design_plan.py 展开测试点，再用 prescreen.py --design-plan 预审。下文的条数、配比和旧命令适用于存量流程。
+
+
 > WorkBuddy 技能：把 PRD / UI 设计图 / XMind 需求，结构化地转成可直接执行的测试用例（10 列 Excel 主产物）。
 
 English version: [README.en.md](README.en.md)
@@ -57,7 +60,7 @@ testcase-generator/
 ├── README.md                # 中文总览（本文件）
 ├── README.en.md             # 英文总览
 ├── LICENSE                  # MIT
-├── references/              # 方法论与规范（26 篇，按下列分层组织，物理上同目录）
+├── references/              # 方法论与规范（31 篇，按下列分层组织，物理上同目录）
 │   ├── analysis_gate.md      # ★分析闸门与硬约束（两阶段 + STOP & ASK + H1–H5 + 报告八节含规则可测率）
 │   ├── rule_contract.md      # ★规则契约（Step 1.5 强制中间产物）：四槽位 + 三态 U1–U5 + 三分母
 │   ├── case_design.md        # ★用例编写规范唯一权威：设计原则 + 四字段规范 + 类型转化 + 优先级口径 + 粒度
@@ -81,7 +84,7 @@ testcase-generator/
 │   ├── defect_loop.md        # ★缺陷反哺评审（真实缺陷层）：逃逸缺口 G4 + 缺口分类 + 回填顺序
 │   ├── workflow.md           # 质量保障机制总览（七道闸门 + 一道事后复盘 + 技术加速器）
 │   └── memory_mechanism.md   # 记忆机制
-└── scripts/                 # 可执行脚本（25 个，Python 3.14/3.13）
+└── scripts/                 # 可执行脚本（26 个，Python 3.14/3.13）
     ├── extract_requirements.py  # Step1 抽取需求规则清单
     ├── map_coverage.py          # 用例↔需求规则覆盖映射
     ├── prescreen.py             # 质量预审闸门（14 项）

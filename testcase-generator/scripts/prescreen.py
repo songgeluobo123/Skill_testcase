@@ -586,7 +586,10 @@ def main():
                     help="第14项：并列对象数达到该值且预期仅 1 条断言，判范围性用例（默认 3）")
     ap.add_argument("--range-weak-mode", choices=["off", "warn"], default="warn",
                     help="第14项弱证据（有范围词但对象数不足）是否告警（默认 warn）")
+    ap.add_argument("--design-plan", help="新用例按设计计划逐点核对，优先级比例仅提示")
     args = ap.parse_args()
+    if args.design_plan and not args.requirement_rules:
+        ap.error("--design-plan 须同时提供 --requirement-rules")
 
     exempt_rules = {x.strip() for x in args.density_exempt.split(",") if x.strip()}
 
@@ -632,7 +635,35 @@ def main():
             m = re.search(r"R-\d+", str(x))
             return m.group(0) if m else ""
 
+        if args.design_plan:
+            if not isinstance(raw_rules, list) or not all(isinstance(x,dict) and isinstance(x.get("id"),str) for x in raw_rules):
+                ap.error("设计模式须提供含 id 的需求对象数组或带 rules 的对象")
+            if any(x.get("type") == "excluded" for x in raw_rules):
+                ap.error("请使用确认范围内的需求清单，排除项另列并记录依据")
         rule_ids = {rid_of(x) for x in raw_rules if rid_of(x)}
+        if args.design_plan:
+            if __package__:
+                from .design_plan import load_plan, audit, METHODS
+            else:
+                from design_plan import load_plan, audit, METHODS
+            if not rule_ids or len(rule_ids) != len(raw_rules):
+                ap.error("需求应提供非空、唯一的 id，建议使用对象数组")
+            try:
+                plan = load_plan(args.design_plan)
+            except (OSError,ValueError) as e:
+                ap.error(f"设计计划错误: {e}")
+            errors, notes, matched = audit(cases, plan, rule_ids)
+            print(f"[设计] 测试点证据 {matched}/{len(plan)}")
+            fails.extend(errors)
+            warns.extend(notes)
+            if any(p["method"] in ("组合测试法","正交分析法") for p in plan.values()):
+                if not args.comb_matrix or args.comb_mode != "block":
+                    fails.append("组合设计须提供 --comb-matrix 且启用 block")
+            if errors:
+                for problem in errors:
+                    print(f"  ✗ {problem}")
+                print("=== 预审不通过，先修正设计缺口再重跑 ===")
+                return 1
         for x in raw_rules:
             rid = rid_of(x)
             if rid:
@@ -642,7 +673,7 @@ def main():
         for c in cases:
             for tok in str(c.get("coverage_rule", "")).split(";"):
                 tok = tok.strip()
-                if re.fullmatch(r"R-\d+", tok) and tok in rule_ids:
+                if tok in rule_ids:
                     covered_ids.add(tok)
         ratio = len(covered_ids) / len(rule_ids) if rule_ids else 0
         if ratio < args.coverage_min:
@@ -676,7 +707,7 @@ def main():
                       f"｜整数粒度补偿：{total} 条库无法落在 {lo:.0%}~{hi:.0%}")
                 warns.append(f"{label} 占比按整数粒度补偿放行（{total} 条库该区间无整数解）")
                 continue
-        fails.append(f"{label} 占比 {ratio:.0%} 不在 [{lo:.0%},{hi:.0%}]（当前 {cnt[key]} 条）")
+        (warns if args.design_plan else fails).append(f"{label} 占比 {ratio:.0%} 不在 [{lo:.0%},{hi:.0%}]（当前 {cnt[key]} 条）")
 
     # 4. 设计方法关联
     # 字段整体缺失 ≠ 字段填错。真实项目库常根本没有「设计方法」列（15 列里没这一项），
@@ -696,7 +727,7 @@ def main():
         bad_dm = []
         for c in cases:
             dm = _dm_of(c)
-            if not (set(dm) & DESIGN_METHODS):
+            if not (set(dm) & (METHODS if args.design_plan else DESIGN_METHODS)):
                 bad_dm.append(c.get("id", "?"))
     if bad_dm:
         fails.append(f"{len(bad_dm)} 条用例未关联合法测试设计方法"
@@ -729,6 +760,9 @@ def main():
     for c in cases:
         key = (c.get("module", ""), norm(c.get("precondition", "")),
                norm(c.get("steps", "")), norm(c.get("expected", "")))
+        if args.design_plan:
+            key += (json.dumps(c.get("test_data", {}), sort_keys=True),
+                    norm(c.get("environment")), norm(c.get("device")), norm(c.get("app_version")))
         seen.setdefault(key, []).append(c.get("id", "?"))
     dups = [v for v in seen.values() if len(v) > 1]
     if dups:
@@ -888,13 +922,17 @@ def main():
         if d["n"] >= args.scene_min_cases and d["perm"] == 0:
             no_perm.append(f"{m}({d['n']} 条)")
 
-    if zero_neg:
+    if args.design_plan:
+        print(f"[i] 场景按设计计划核对，共 {len(mod_scene)} 个模块")
+        if zero_neg:
+            warns.append(f"以下模块仅有正向场景，复核有无适用的异常路径 {zero_neg[:5]}")
+    elif zero_neg:
         fails.append(f"{len(zero_neg)} 个模块无任何异常/边界用例（违反 1 正向:≥3 负向配额）: {zero_neg[:5]}")
     else:
         print(f"[✓] 各模块均含异常/边界类用例")
-    if thin_neg:
+    if thin_neg and not args.design_plan:
         warns.append(f"{len(thin_neg)} 个模块负向用例偏少（建议 1 正向 : ≥3 异常/边界）: {thin_neg[:5]}")
-    if no_perm:
+    if no_perm and not args.design_plan:
         warns.append(f"{len(no_perm)} 个模块无权限校验类用例: {no_perm[:5]}")
 
     # 9b. UI 覆盖分布（M3b）：整库 / 模块级的 UI 族用例占比
@@ -940,9 +978,11 @@ def main():
             else:
                 warns.append(msg)
             print(f"[!] UI 覆盖：{'；'.join(parts)}")
+        elif not any(tot >= args.ui_min_cases and m not in exempt_ui for m,(tot,ui) in mm9b.items()):
+            print(f"[i] UI 用例 {lib_ui}/{lib_total}，无模块适用占比检查")
         else:
             print(f"[✓] UI 覆盖达标（整库 {lib_ui}/{lib_total} = "
-                  f"{lib_ui / max(1, lib_total):.0%}，各模块 ≥{args.ui_cover_min:.0%}）")
+                  f"{lib_ui / max(1, lib_total):.0%}，参与检查的模块 ≥{args.ui_cover_min:.0%}）")
 
     # 9c. test_type 值域校验：SKILL.md 定义了「两族并存，不得自造」，必须有闸门执行——
     #     否则生成器自造类型（如把异常/边界当类型用没问题，但造出「稳定性测试」这类
@@ -1034,7 +1074,7 @@ def main():
             tok = tok.strip()
             if not tok:
                 continue
-            ok = bool(re.fullmatch(r"R-\d+", tok)) or (
+            ok = tok in rule_ids or bool(re.fullmatch(r"R-\d+", tok)) or (
                 bool(reg_prefix) and tok.startswith(reg_prefix))
             if not ok:
                 continue
@@ -1109,7 +1149,7 @@ def main():
             print(f"[✓] 无单例规则（每条需求至少 2 条用例或有豁免说明）")
 
     # 12. 方法一致性（M2）：声称的方法必须有落地证据，否则判"方法虚标"
-    if args.method_check != "off":
+    if args.method_check != "off" and not args.design_plan:
         fake, thin = [], []
         for c in cases:
             cid = c.get("id", "?")
@@ -1165,7 +1205,7 @@ def main():
     # （35%）、172 条里预期含真实数值的只有 61 条 —— 而预审**全绿**。
     # 因为第 12 项只看用例自身证据（步骤里有没有比较词），不看"到底有没有矩阵"。
     # 矩阵不是文档装饰，它是密度闸门唯一的燃料：没有矩阵，6 条只是同一件事换说法。
-    if args.matrix_mode != "off":
+    if args.matrix_mode != "off" and (args.matrix or not args.design_plan):
         MATRIX_METHODS = ("边界值分析", "等价类划分")
         claimed = [c for c in cases
                    if any(m in str(c.get("design_method", "") or "") for m in MATRIX_METHODS)]
@@ -1225,7 +1265,7 @@ def main():
     # 因为它本身是"无法归因"，不是"编造"；编造（unmapped）与测禁止组合（illegal）才阻断。
     if args.comb_matrix and args.comb_mode != "off":
         claimed = [c for c in cases
-                   if any("正交分析法" in str(x) for x in as_list(c.get("design_method")))]
+                   if any(("正交分析法" in str(x) or x == "组合测试法") for x in as_list(c.get("design_method")))]
         if claimed:
             cm, model = None, None
             try:

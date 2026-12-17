@@ -2,20 +2,20 @@
 
 > 供 AI 接手本项目时快速读懂：项目是什么、为什么、怎么做、关键坑在哪。
 > 事实来源优先级：`SKILL.md`（唯一控制面、最新）> `references/` > `README.md`（旧版，已滞后，见第 9 节）。
-> 生成日期：2026-12-16。
+> 创建于 2026-12-16，更新于 2026-12-17。V2 变更与验证见第 9 节。
 
 ---
 
 ## 1. 项目概述
 
-`testcase-generator` 是一个 WorkBuddy 技能（Skill），把 PRD / XMind 需求文件 / UI 设计图**结构化转化为可直接执行的测试用例**，主产物为 15 列 Excel。定位是"测试设计"而非"需求翻译"——不是把 PRD 复述一遍加一句"验证是否正确"，而是构造有效验证。触发词：设计用例 / 写测试用例 / 测试点分析 / 根据 PRD 写用例 / 根据 XMind 出用例。元数据 `agent_created: true`。
+`testcase-generator` 是一个 WorkBuddy 技能（Skill），把 PRD / XMind 需求文件 / UI 设计图**结构化转化为可直接执行的测试用例**，主产物为 15 列 Excel。定位是"测试设计"而非"需求翻译"——不是把 PRD 复述一遍加一句"验证是否正确"，而是构造有效验证。触发词：设计用例 / 写测试用例 / 测试点分析 / 根据 PRD 写用例 / 根据 XMind 出用例。元数据 `metadata.agent_created: "true"`。
 
 ## 2. 项目目的
 
 解决人工写用例的四个深层失效，每层都有对应闸门：
 
 1. **需求理解不全 / 格式乱** → 多源输入规范化 + 固定模板 + 命名红线。
-2. **测试方法用得散** → 6 种黑盒方法编码为可执行规则，按场景有序叠加。
+2. 根据规则的失效风险选择主方法，记录测试点、代表输入和可观察结果。
 3. **"有人测"≠"测得出错"** → 强度闸门（需求层变异）+ 规则契约（不可测规则禁止挂用例）。
 4. **只在自证、缺外部证据** → 覆盖率评审（模块级下钻）+ 缺陷反哺（用真实 TAPD 缺陷当地面真值）。
 
@@ -33,13 +33,13 @@
 - **语言/依赖**：Python ≥3.8（推荐 3.13）；`openpyxl`（Excel 导出）、`Pillow`（读图）按需安装。
 - **主流程**（Step 1–6 顺序执行，不可跳步）：
   Step 1 需求深度分析 → 🚧STOP & ASK 硬闸门 → Step 2 功能点分解 → Step 3 测试点分析 → Step 4 模板确认 → Step 5 用例设计（含预审）→ Step 5.5 强度闸门 → Step 6 输出。
-- **强制中间产物（支线）**：Step 1.5 规则契约 · Step 3.5 等价类/边界值矩阵 · Step 3.6 状态模型（仅状态型）· Step 3.7 组合交互模型（仅多因子）。
+- **设计依据**。先确认范围，再形成 scoped_rules.json 和 design_plan.json。根据需求复杂度建立规则契约，对状态和组合场景分别建模。历史矩阵项目继续核对矩阵。
 - **可选支线**：Step 6.5 缺陷反哺（版本收尾/接手存量库）· Step 7 存量库规范化（替代 Step 1–5）。
 - **两阶段铁律**：阶段 1 分析出《测试分析报告》→ 用户确认 → 阶段 2 才能生成用例/导出 Excel。用户已明示"按此范围直接生成"可跳过等待，但报告仍须产出。
-- **6 种黑盒方法**：等价类 → 边界值 → 场景法 → 状态迁移 → 判定表 → 正交（有序叠加，记录在 `design_method`）。
-- **七道闸门 + 一道复盘**：分析闸门(H1–H5) → 规则契约 → 等价类矩阵 → 状态模型 → 预审 14 项 → 强度(P0 <90% 阻断) → 评分(4 维各 ≥90) + 事后缺陷反哺。
-- **优先级**：P0–P3 四级（无 P4）。P0 可行性/概念性(一票否决) · P1 主流程必测 · P2 显示完整性 · P3 美观与兼容。默认占比 P0∈[10%,25%]、P2∈[25%,40%]，检查点①可按项目调整（安全攸关上调 P0）。
-- **退出码契约（全脚本统一）**：`0` 通过 / `1` 不达标(才改用例) / `2` 参数路径错 / `3` 脚本崩溃(改用例没用) / `4` 缺依赖。**输出里既无"预审全部通过"也无"预审不通过" → 按 `3` 处理，去 stderr 找 Traceback。**
+- **方法选择**。场景、等价类、边界、判定表、状态迁移、组合测试、正交分析与错误推测按风险选用。每点一个主方法，只有实际使用正交表才标正交分析。
+- **放行**。新用例使用 prescreen.py 的 --design-plan 和 --requirement-rules 逐点核对。涉及组合时附 --comb-matrix。逐项检查模型、预审、P0 强度和四维评分，复核需求本身是否漏项。
+- **优先级**。按项目口径和失败后果定 P0–P3。新编模式下 P0、P2 的占比只提示。
+- **运行结果**。按脚本退出码和报告判断。未运行或不适用单列。脚本故障与用例问题分开排查。
 - **测试类型值域**：功能族 / 非功能族 / UI 族三族并列，不得自造（稳定性测试等项目合法类型经TT_ALIAS归一，未知类型仍由9c阻断）。
 - **端口语义**：`T5102` = 竖屏、`T5107` = 横屏；组合模型里"公共"是适用范围（`covers` 声明后 fan-out 展开），不是通配。
 
@@ -47,10 +47,10 @@
 
 项目根：`C:/Users/Administrator/.workbuddy/skills/testcase-generator/`
 
-- `SKILL.md` — **唯一控制面**：完整工作流 + 资源索引 + 30 条排障速查。改流程先改这里。
-- `references/`（27 项）— 方法论与规范。权威单点：`case_design.md`（用例编写）、`priority_p0_p3.md`（优先级）、`quality_standards.md`（评分 rubric）、`assertion_lexicon` 见 scripts、`rule_contract.md`、`equivalence_matrix.md`、`state_model.md`、`comb_model.md`、`mutation_review.md`、`defect_loop.md`、`analysis_gate.md`。原则：**每条规则只在一处定义，交叉处用"见 xxx"引用，不复制。**
-- `scripts/`（25 个）— 可执行闸门。高频：`prescreen.py`(预审14项) · `score_testcases.py` · `to_excel.py` · `rule_contract.py` · `matrix_lint.py` · `state_model.py` · `comb_model.py` · `mutation_audit.py` · `coverage_audit.py` · `defect_audit.py` · `doc_stats.py`(计数一致性闸门) · `xlsx_util.py`。
-- `tests/`（25 个）— 回归入口 `python tests/run_all.py`。**改任何脚本前先跑，全绿再动手**；路径无关（`TC_SKILL` 或上级目录解析）。
+- SKILL.md 负责流程入口。references/delivery.md 提供生成与预审命令，references/troubleshooting.md 收录排障记录。
+- references/ 含 31 篇指南。主要入口为 test_methods.md、testpoint_checklist.md、modeling.md、case_design.md、priority_p0_p3.md、quality_prescreen.md。
+- scripts/ 含 26 个 Python 文件。design_plan.py 展开区间、生成草稿，prescreen.py 验证设计，score_testcases.py 评分，to_excel.py 导出。
+- tests/run_all.py 运行回归，test_design_plan.py 负责新模式。doc_stats.py --check 校验文档计数。
 - `data_rules.json` — 可执行数据校验规则库模板（六种 type），复制到项目按真实字段填。
 
 **其它两端**：本地克隆 `E:/WorkBuddy/2026-08-08-15-10-04/Skills/testcase-generator/`（git 干净）；Claw 副本 `E:/WorkBuddy/Claw/Skills/testcase-generator/`（不受 sync_all 管理）。
@@ -60,7 +60,7 @@
 ## 6. 数据与接口
 
 - 需求三件套：`requirements.json` / `requirement_rules.json` / `requirements.md`（`extract_requirements.py` 从 PRD/MD 抽出）。
-- 用例主数据：`test_cases.json`。字段：`name`(标题，规范字段) / `module` / `priority` / `test_type` / `precondition` / `steps` / `expected` / `test_data` / `coverage_rule` / `design_method` / 可选 `state_path`·`contract_id`·`facets`。`title` 仅为兼容别名。
+- 用例主数据为 test_cases.json。新用例保留 point_id、coverage_rule、design_method。按需附 state_path、facets、contract_id、invalid_fields。
 - 断言词表：`scripts/assertion_lexicon.py` 是 8 类（ACT/NEG/BND/NUM/TXT/UNIQ/PRI/INV）唯一定义源，不造第九类。
 - 缺陷输入：TAPD 导出 `{data:[{Bug:{}}]}` / `.xlsx` / `.csv`。
 - 读 Excel 统一走 `scripts/xlsx_util.py`，**不用 `read_only`**（云端存的表 dimension 常写 `A1:A1`，read_only 会静默读到 0 行）。
@@ -69,18 +69,18 @@
 ## 7. 约束与规范
 
 - **命名红线**：标题 ≤30 字、无序号前缀、无【】、无句末标点、无冗余前缀、术语统一、无模糊量词；编号 `TC-{模块}-{序号}` 全局唯一且不进标题。
-- **四字段**：标题 / 前置 / 步骤 / 预期；步骤动词白名单开头（点击/输入/勾选/查验…），按钮与界面名写具体；预期一律"应…"+具体值/清单/逐字文案，**禁**"合理/美观/流畅/友好/正常显示"。
-- **量化下限**：每条需求 ≥6 条用例；每个数值/枚举字段 ≥3 个边界点；每功能点 1 正向 : ≥3 异常·边界 : ≥1 权限；非功能五特性各 ≥1 条。
+- **四字段**。标题写条件和动作，前置给出独立起始状态，步骤指明操作对象或输入，预期逐行写可观察结果。短句可用，裸写“点击按钮”“保存成功”需修正。
+- **覆盖**。逐项核对已确认的输入类别、临界值、规则分支和状态路径。无统一条数下限。未决规则列明缺口。
 - **禁止合并**：≥2 并列子场景且预期不同 → 拆；状态组合/双端对比/多入口 → 拆；范围词(逐一/依次/分别/遍历)+≥3 对象+预期仅 1 断言 → 拆或备注列展开。
-- **测试环境 / 前置条件双列分离**；`test_data` 必须非空（否则评分封顶 80）。
+- **测试环境与前置条件分列**。无需数据时 test_data 可为空对象。有意非法输入用 invalid_fields 标注并核对拒绝判据。
 - **改生成脚本后必须重跑生成**，禁止只手改 `test_cases.json` 或 Excel（下次重生成会回滚）。
 - **前后对比 / 批量改动**：先 dry-run，核对后再 `--apply`，脚本自带快照 `_before_*`。
 - **三端同步约定**（长期强制）：对技能做任何改动后收尾须跑 `sync_all.py --status-only` / `--apply` / `--apply --push`，确认「三端已对齐 ✓」。脚本位于 `E:/WorkBuddy/2026-08-08-15-10-04/Skills/tools/sync_all.py`，`SKILLS = [testcase-generator, test-case-sorter]`。
 
-## 8. 关键决策与踩坑（SKILL.md 30 条速查的提炼，详见原文）
+## 8. 关键决策与排障记录
 
 - **规则契约为什么强制**：一条不可测规则 + 10 条结构合格用例 = 预审全绿 + 评分 100；实测 35 条规则有 7 条(20%)抽不出任何变异体（范围声明 / 架构分工 / 算法中间式 / 符号占位）。不可测的进《本次不测清单》，覆盖率单列"不可算"。
-- **矩阵是密度闸门唯一燃料**：没有等价类矩阵，把 4 条需求硬凑到 6 条只能复制同一件事 → 形式拆分会被冗余率红线挡回。先建矩阵再调阈值，反过来必失败。`[假设]` 行不计入边界点数。
+- 数值闭区间按最小步长取上下界及两侧邻值，重叠去重。无序枚举按处理结果划分类别。
 - **状态/组合模型的不可见性**：同样 6 条用例，"无回滚路径"0-switch 只有 71% vs 补齐 100%，预审与评分逐字相同；16 条用例单组合 3/21 vs pairwise 21/21，预审同样同分。分子只认显式 `state_path` / `facets`，不写即"未归因/通配"，不计入覆盖。
 - **强度闸门**：`killer_pattern` 写宽会假杀死（DEL 类最易被功能名带过）；变异得分虚高先查 pattern 是否只锚功能名。兼容/性能/安全/易用默认豁免零贡献判定。
 - **缺陷反哺只认"漏"不认"拦"**：自动判"拦"人工一致率 0/5，故 `prevented` 默认 off、不报单点拦截率、只报逃逸率区间；DDF 分子按用例去重、逃逸率分母按缺陷去重；范围性用例排除在 DDF 排名外。
@@ -88,7 +88,16 @@
 - **覆盖审计假覆盖**：显式 `coverage_rule` 会被直接采信不二次校验，标注过宽会虚高；仅模块名相同只算"疑似覆盖"。
 - **本地预览器占用 xlsx** → `PermissionError`；先写临时名再覆盖，不中断整条生成链。
 
-## 9. 结果与状态（截至 2026-12-16）
+## 9. 版本记录
+
+### 2026-12-17 · V2 用例设计与编写
+
+- 以确认范围内的测试点作为新用例的覆盖依据。保留存量库评审入口及旧版 10 列导出，默认 15 列。
+- 增加单步草稿、编写检查和按计划导出的需求追溯。缺少计划点时停止导出。逐行核对按文字匹配，同义改写需复核。
+- 30 个回归文件共 651 项通过，其中新设计模式 42 项。两条示例规则生成七条用例，保存后复读 15 列主表及需求追溯页。示例无 P0，不能据此认定 P0 已验证。
+- 本节记录版本内容。各目录是否已经部署，以实际文件校验和当日工作日志为准。
+
+### 2026-12-16 · 历史快照
 
 - 使用端 `SKILL.md` 为最新版（15 列 / Step 3.7 组合模型 / 预审 12c opt-in / `--with-contract`·`--with-combo`），功能已明显领先于 README。
 - **文档漂移**：`README.md` / `README.en.md` 仍是旧版描述（10 列 / 5 维度 / 6 步），与 SKILL.md 不一致——以 SKILL.md 为准，README 待更新。
@@ -101,7 +110,7 @@
 - [ ] 把 README.md / README.en.md 刷新到与 SKILL.md 同口径（15 列 / 6 维度 / 支线齐全）。
 - [ ] 确认权威 GitHub 远端（`Skills` vs `Skill_testcase`）后，再决定使用端未提交改动的 commit / push 与三端同步。
 - [ ] 每次改 `references/` 或 `scripts/` 后：先 `tests/run_all.py` 全绿 → `doc_stats.py --check` → 收尾 `sync_all.py` 三端对齐。
-- **接手第一步**：读 `SKILL.md` 全文（控制面），再看本次任务涉及的单个 `references/<主题>.md`，不要通读全部 27 篇。
+- **接手第一步**：读 `SKILL.md` 全文（控制面），再看本次任务涉及的单个 `references/<主题>.md`，按任务选读。
 - **复用范式**：`doc_stats.py --apply` 自动回写文档计数；`xlsx_util.py` 统一读表；`assertion_lexicon.py` 统一断言判据——新增能力时优先复用，不另造平行实现。
 
 

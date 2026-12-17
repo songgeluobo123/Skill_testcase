@@ -71,7 +71,7 @@ PRIORITIES = {"P0", "P1", "P2", "P3"}
 STEP_VERBS = ["点击", "输入", "勾选", "查验", "进入", "设置", "选择", "关闭", "上传", "下载",
               "对比", "记录", "短按", "长按", "滑动", "切换", "拖拽", "双击", "等待",
               "观察", "返回", "打开", "扫描", "连接", "断开", "重启", "检查", "确认",
-              "粘贴", "勾选", "取消", "拖到"]
+              "粘贴", "提交", "取消", "拖到", "发送", "调用", "请求", "刷新", "保存", "删除", "读取", "查询", "重复提交", "访问", "导入", "导出"]
 # 位置/容器词：判「点击按钮」是否说明了在哪点。旧表只有 导航/页面/右侧/左侧 四个词，
 # 「弹窗底部」「卡片内」「右上角」都被误判为"未说明位置"。
 POS_WORDS = ["导航", "页面", "右侧", "左侧", "顶部", "底部", "上方", "下方", "居中",
@@ -172,31 +172,39 @@ def score_case(case, rules):
         issues.append("缺少 coverage_rule（覆盖的需求规则），无法确认场景对应需求")
 
     # 2) 准确性 (25%)
-    expected = (case.get("expected") or "").strip()
-    steps = (case.get("steps") or "").strip()
+    def body(value):
+        if isinstance(value, list):
+            return "\n".join(str(s) for s in value).strip()
+        return str(value or "").strip()
+    expected = body(case.get("expected"))
+    steps = body(case.get("steps"))
     accuracy = 100 if expected else 0
     if not expected:
         issues.append("缺少 expected（预期结果），准确性无法判定")
+    if any(re.fullmatch(r"(?:应|结果|操作|系统|页面|功能|数据|显示|执行|符合|均|处理)*(?:正常|正确|成功|失败|无异常|符合预期|预期|无误|通过|OK|待定|同上|TBD)",
+                        re.sub(r"^\d+[.、．)]\s*", "", s.strip()).rstrip("。"), re.I)
+           for s in expected.splitlines()):
+        accuracy = min(accuracy, 40)
+        issues.append("预期缺少可观察的对象、状态或具体值")
     # 轻量矛盾检测：步骤含'正确'但预期含'失败/错误'
     if re.search(r"正确", steps) and re.search(r"(失败|错误|不通过)", expected):
-        accuracy = min(accuracy, 40)
-        issues.append("疑似矛盾：步骤含'正确'但预期结果为失败/错误")
+        issues.append("需结合其他条件复核，疑似矛盾：步骤含'正确'但预期结果为失败/错误")
 
     # 3) 可执行性 (25%)
-    pre = (case.get("precondition") or "").strip()
+    pre = body(case.get("precondition"))
     exec_score = 0
     exec_score += 40 if pre else 0
     if not pre:
         issues.append("缺少 precondition（前置条件），可执行性不足")
     if steps:
         has_verb = any(v in steps for v in STEP_VERBS)
-        semantic_ok = has_verb and len(steps) >= 6
+        semantic_ok = has_verb and any(v in steps and steps.split(v,1)[1].strip() for v in STEP_VERBS)
         exec_score += 40 if semantic_ok else 25
         if not semantic_ok:
             issues.append("steps 缺少明确动作动词或对象，可执行性不足"
                           "（UI 族「查验 X 界面元素」这类短步骤合法，此处只判语义不判字数）")
         # 模糊步骤启发式：只说'点击按钮'未说明位置/容器
-        if "点击" in steps and "按钮" in steps and not any(w in steps for w in POS_WORDS):
+        if re.search(r"点击\s*(?:该|此)?按钮", steps) and not any(w in steps for w in POS_WORDS):
             exec_score = max(0, exec_score - 20)
             issues.append("步骤含'点击按钮'但未说明位置或容器，存在歧义")
     else:
@@ -205,16 +213,31 @@ def score_case(case, rules):
     # 测试数据有效性
     data = case.get("test_data") or {}
     data_ok = True
-    if data:
+    invalid = case.get("invalid_fields", [])
+    if not isinstance(invalid,list) or not all(isinstance(k,str) and k in data for k in invalid):
+        issues.append("invalid_fields 需列出 test_data 中的字段")
+        invalid = []
+        data_ok = False
+    if data and not isinstance(data,dict):
+        issues.append("test_data 应为字段对象")
+        data_ok = False
+    elif data:
         for k, v in data.items():
             ok, reason = validate_data_value(k, v, rules)
+            if ok and k in invalid and k in rules:
+                issues.append(f"{k} 标为无效，但属于合法取值")
+                data_ok = False
+            if not ok and k in invalid and "不受支持" not in reason and re.search(
+                    r"拒绝|不可|不允许|不能|禁止|不保存|未保存|不变|失败|无效|拦截|错误|超限|不提交|不创建|不通过|不更新|不合法|不符合|不得|不写入|4\d\d", expected):
+                issues.append(f"有意无效输入 {k}，须由设计计划核对拒绝判据")
+                continue
             if not ok:
                 data_ok = False
                 issues.append(reason)
         exec_score += 20 if data_ok else 0
     else:
-        # 无数据不强制扣分，但提示
-        issues.append("无 test_data，若用例需要数据请补充以保证可执行性")
+        # 无需额外数据的场景无需编造占位值。计划中的必需输入由预审核对。
+        exec_score += 20 if data_ok else 0
 
     executability = min(100, exec_score)
 
