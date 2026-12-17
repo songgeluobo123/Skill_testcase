@@ -84,7 +84,7 @@ testcase-generator/
 │   ├── defect_loop.md        # ★缺陷反哺评审（真实缺陷层）：逃逸缺口 G4 + 缺口分类 + 回填顺序
 │   ├── workflow.md           # 质量保障机制总览（七道闸门 + 一道事后复盘 + 技术加速器）
 │   └── memory_mechanism.md   # 记忆机制
-└── scripts/                 # 可执行脚本（26 个，Python 3.14/3.13）
+└── scripts/                 # 可执行脚本（28 个，Python 3.14/3.13）
     ├── extract_requirements.py  # Step1 抽取需求规则清单
     ├── map_coverage.py          # 用例↔需求规则覆盖映射
     ├── prescreen.py             # 质量预审闸门（14 项）

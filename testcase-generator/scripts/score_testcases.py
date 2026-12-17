@@ -30,8 +30,8 @@ score_testcases.py — 测试用例结构化质量评分器
   cat cases.json | python score_testcases.py -
 
 退出码：
-  0  —— 全部用例每个维度均 >= 阈值（可交付）
-  1  —— 存在用例任一维度 < 阈值（需回退重生成）
+  0  —— 评分达标，需求覆盖和适用门禁另行复核
+  1  —— 至少一个维度低于阈值，按失分原因复核
   2  —— 输入/参数错误
 """
 
@@ -79,8 +79,60 @@ POS_WORDS = ["导航", "页面", "右侧", "左侧", "顶部", "底部", "上方
              "Tab", "面板", "浮层", "输入框", "工具条", "菜单", "图标"]
 
 
+# 单独的模板尾句不提供动作或位置证据。先移除再评价原步骤。
+PAGE_PADDING = re.compile(r"[（(]\s*操作位置\s*[:：]\s*当前页面内\s*[）)]")
+OBSERVE_PADDING = re.compile(r"[，,；;]?\s*观察页面响应与结果[。.]?\s*$")
+BARE_BUTTON = re.compile(r"点击\s*(?:该|此)?按钮(?!\s*[0-9A-Za-z「“区栏组])")
+STEP_VERBS += [
+    "启动", "唤醒", "复位", "扫码", "登录", "退出", "移动焦点", "按下", "点按",
+    "按方向键", "按遥控器", "模拟", "抓取", "重发", "播报", "聆听", "播放",
+    "暂停", "恢复", "锁屏", "解锁", "旋转", "重试", "连续按", "清空", "调节",
+    "说出", "发出", "拔出", "插入", "刷卡", "断网", "查看", "核对", "完成", "触发",
+    "拨动", "采样", "停留", "移动到", "下调", "上调", "切换至", "注册", "发起", "检索",
+    "提问", "加档", "减档", "调至", "调整", "连续提", "检测", "测量", "重连", "唤起",
+    "滚动", "更换", "开启", "执行升级", "获取", "统计", "询问", "生成", "开始", "按压",
+    "调到", "构造", "改为", "执行", "重复", "重放", "提出", "复看", "挂机",
+]
+
+
+def step_evidence(steps):
+    """返回原始动作证据和可省略套话。保留具名按钮、遥控与语音操作。"""
+    if isinstance(steps, (list, tuple)):
+        steps = "\n".join(map(str, steps))
+    cleaned, padding = [], []
+    for line in str(steps or "").splitlines():
+        content = PAGE_PADDING.sub("", line)
+        if content != line:
+            padding.append("泛化位置")
+        action = OBSERVE_PADDING.sub("", content)
+        if action != content:
+            padding.append("泛化观察")
+        action = re.sub(r"^\s*\d+[.、．)](?!\d)\s*", "", action.strip()).strip()
+        if action:
+            cleaned.append(action)
+    # 遥控按键、扫码等可直接作为动作。
+    has_action = any(
+        any(v in line and line.split(v,1)[1].strip(" 。！") for v in STEP_VERBS)
+        or re.search(
+            r"按\s+[A-Za-z]+|切\s+\S+\s+查验|操作\S+按钮|按[「“\"]|"
+            r"(?:计时|重连|说话|重放|扫码|登录|开机|重启|唤醒|断网|锁屏|静置|关机|"
+            r"退出|移动焦点|注册|按下|提交|请求|进入)$", line
+        )
+        for line in cleaned
+    )
+    bare = False
+    for i, line in enumerate(cleaned):
+        if not BARE_BUTTON.search(line):
+            continue
+        if i and "该按钮" in line and "按钮" in cleaned[i-1]:
+            continue
+        if not any(w in line for w in POS_WORDS):
+            bare = True
+    return bool(has_action), bare, sorted(set(padding))
+
+
 def norm_priority(p):
-    return (p or "").strip().upper()
+    return str(p or "").strip().upper()
 WEIGHTS = {"coverage": 0.30, "accuracy": 0.25, "executability": 0.25, "priority": 0.20}
 
 
@@ -164,7 +216,12 @@ def score_case(case, rules):
 
     # 1) 覆盖完整性 (30%)
     mod = (case.get("module") or "").strip()
-    cov = (case.get("coverage_rule") or "").strip()
+    raw_cov = case.get("coverage_rule")
+    refs = raw_cov if isinstance(raw_cov,list) else [raw_cov]
+    cov = [v.strip() for ref in refs for v in re.split(r"[;；,，]",str(ref or "")) if v.strip()]
+    if mod and mod in cov:
+        issues.append("模块名不能用作需求编号")
+        cov = []
     coverage = (40 if mod else 0) + (60 if cov else 0)
     if not mod:
         issues.append("缺少 module（所属模块），覆盖完整性不足")
@@ -197,14 +254,15 @@ def score_case(case, rules):
     if not pre:
         issues.append("缺少 precondition（前置条件），可执行性不足")
     if steps:
-        has_verb = any(v in steps for v in STEP_VERBS)
-        semantic_ok = has_verb and any(v in steps and steps.split(v,1)[1].strip() for v in STEP_VERBS)
+        semantic_ok, bare_button, padding = step_evidence(steps)
+        if padding:
+            issues.append("复核冗余套话 " + "、".join(padding))
         exec_score += 40 if semantic_ok else 25
         if not semantic_ok:
             issues.append("steps 缺少明确动作动词或对象，可执行性不足"
                           "（UI 族「查验 X 界面元素」这类短步骤合法，此处只判语义不判字数）")
         # 模糊步骤启发式：只说'点击按钮'未说明位置/容器
-        if re.search(r"点击\s*(?:该|此)?按钮", steps) and not any(w in steps for w in POS_WORDS):
+        if bare_button:
             exec_score = max(0, exec_score - 20)
             issues.append("步骤含'点击按钮'但未说明位置或容器，存在歧义")
     else:
@@ -258,6 +316,7 @@ def score_case(case, rules):
     return {
         "id": case.get("id", "?"),
         "score": total,
+        "has_reference": bool(cov),
         "breakdown": {
             "coverage": coverage,
             "accuracy": accuracy,
@@ -340,8 +399,16 @@ def main():
         print()
 
     print(f"汇总: 共 {len(results)} 条，合格 {len(results) - len(failed)} 条，"
-          f"需重生成 {len(failed)} 条。")
+          f"待复核 {len(failed)} 条。")
 
+    missing = [row for row in results if not row["has_reference"]]
+    only_trace = sum(
+        0 < row["breakdown"]["coverage"] < args.threshold
+        and all(v >= args.threshold for k,v in row["breakdown"].items() if k != "coverage")
+        for row in missing
+    )
+    print(f"追溯缺口 {len(missing)} 条，其中仅缺规则映射 {only_trace} 条。"
+          f"其余评分不达标 {len(failed)-only_trace} 条。")
     return 1 if failed else 0
 
 

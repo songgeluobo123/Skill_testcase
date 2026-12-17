@@ -113,8 +113,7 @@ n_fields = sum(1 for f in ("precondition", "steps", "expected")
                if f"TC-8({f}" in r.stdout)
 check("三字段同违规 → 逐字段各列一条", n_fields == 3,
       f"列出 {n_fields} 个字段 | {r.stdout[-500:]}")
-check("汇总告警按用例计数", "3 条用例存在「同行多编号」" in r.stdout or
-      "1 条用例存在" not in r.stdout, r.stdout[-500:])
+check("汇总告警按用例和字段分别计数", "1 条记录、3 个字段含同行多编号" in r.stdout, r.stdout[-500:])
 
 
 # ---------- 七、8b 默认 block；导出层自动拆分兜底 ----------
@@ -127,6 +126,7 @@ check("--step-lines-mode warn 可临时降级", r.returncode == 0, f"exit={r.ret
 
 # to_excel 自动拆分（导出层兜底：使用者打开 Excel 就是分行结果）
 import importlib.util
+sys.path.insert(0, os.path.join(SKILL, "scripts"))
 spec = importlib.util.spec_from_file_location(
     "t2e", os.path.join(SKILL, "scripts", "to_excel.py"))
 t2e = importlib.util.module_from_spec(spec)

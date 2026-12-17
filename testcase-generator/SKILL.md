@@ -3,6 +3,7 @@ name: testcase-generator
 description: 根据 PRD、XMind、原型图或文字需求分析测试点、设计可执行的软件测试用例并导出 Excel 或 XMind。也用于存量用例规范化、需求覆盖审计、断言评审与缺陷复盘。仅整理表格顺序或编写自动化测试代码时无需启动完整设计流程。
 metadata:
   agent_created: "true"
+  version: "2.1"
 ---
 
 # 测试用例设计助手
@@ -14,7 +15,7 @@ metadata:
 | 需求分析、列出疑问 | 只做阶段一，交付分析报告。 |
 | 只要测试点 | 阶段一确认后执行 Step 2–3，交付测试点和未决问题。若要求矩阵或模型，继续对应步骤。 |
 | 新增、补充或重做用例 | 走下方完整流程。增量任务先对照原库，保留已有 ID，列明新增、变更与受影响范围。 |
-| 体检或规范化历史库 | 直接读 [存量库规范化](references/legacy_normalize.md)，先用 normalize_legacy.py 只读体检。仅体检时到此结束。修复前备份，合并或删除前双人确认，修复后对照差异并重跑预审与评分。 |
+| 体检或规范化历史库 | 直接读 [存量库规范化](references/legacy_normalize.md)，用 normalize_legacy.py 只读体检。整库用 --scope library，单模块用 --scope module。报告须分别统计编写问题、追溯缺口和跳过项。有修改明细时用 --changes 对账。只有用户要求修复用例时才改副本。修复前备份，合并或删除前双人确认，修复后对照差异并重跑预审与评分。 |
 | 评审已有用例 | 按问题选 [覆盖与追溯](references/coverage_audit.md)、[预审](references/quality_prescreen.md)、[变异评审](references/mutation_review.md) 或 [缺陷复盘](references/defect_loop.md)。只诊断断言维度时用 assertion_spectrum.py。 |
 | 只转换现有结构化用例 | 按 [Excel 格式](references/output_format.md) 或 [XMind 格式](references/xmind_output.md) 导出新文件，核对条数和 ID。转换成功只说明文件已生成。 |
 
@@ -32,6 +33,10 @@ metadata:
 2. 按 [设计计划与质量门禁](references/delivery.md) 先定测试点，再生成草稿。每条新用例回指一个主规则和一个主测试点。需要相同动作验证多个独立判据时，在主测试点写清紧密相关的断言，并保留契约映射。未确认行为不进正式用例。
 3. 编写时必读 [四字段规范与示例](references/case_design.md)。标题用条件和动作，前置只写必要状态，步骤给出对象和输入，预期写可观察结果。逐行对应。只在有独立判定价值时拆条。按 [优先级](references/priority_p0_p3.md) 判断真实影响。
 4. 新生成用例必须用 prescreen.py 的 --design-plan 与 --requirement-rules 联合检查，单独运行旧预审不算完成。按 delivery.md 依次复核适用模型、预审、强度、评分和交付文件。默认导出 15 列 Excel，设计证据保留在 JSON 中。
+
+## 编写复核
+
+步骤直接描述操作对象及动作。具名按钮、实体按键、扫码和语音指令按实际操作编写。避免“操作位置：当前页面内”“观察页面响应与结果”等模板尾句。前置写出已成立的状态，涉及跨步骤依赖时说明所需状态。遇到时间、小数、千分位与编号相连，回看原始资料并保留待核记录。每步换行规则由预审与导出共用。
 
 ## 交付判定
 

@@ -232,8 +232,15 @@ OBJ_SPLIT_RE = re.compile(r"[、/／]")
 
 
 
+def rule_tokens(value):
+    """以分隔符拆分显式 ID。去重且保留顺序。"""
+    values = value if isinstance(value,list) else [value]
+    return list(dict.fromkeys(t.strip() for v in values
+                              for t in re.split(r"[;；,，]",str(v or "")) if t.strip()))
+
+
 def norm_priority(p):
-    return (p or "").strip().upper()
+    return str(p or "").strip().upper()
 
 
 def load_cases(path):
@@ -587,7 +594,15 @@ def main():
     ap.add_argument("--range-weak-mode", choices=["off", "warn"], default="warn",
                     help="第14项弱证据（有范围词但对象数不足）是否告警（默认 warn）")
     ap.add_argument("--design-plan", help="新用例按设计计划逐点核对，优先级比例仅提示")
+    ap.add_argument("--scope", choices=("library","module"), default="library",
+                    help="module 仅展示优先级比例，保留逐条优先级与追溯检查")
     args = ap.parse_args()
+    if __package__:
+        from .step_lines import inline_offsets, review_reason
+        from .score_testcases import step_evidence
+    else:
+        from step_lines import inline_offsets, review_reason
+        from score_testcases import step_evidence
     if args.design_plan and not args.requirement_rules:
         ap.error("--design-plan 须同时提供 --requirement-rules")
 
@@ -626,12 +641,16 @@ def main():
         except Exception as e:
             print(f"[错误] 读取需求规则清单失败: {e}", file=sys.stderr)
             return 2
-        if isinstance(raw_rules, dict) and "rules" in raw_rules:
-            raw_rules = raw_rules["rules"]
+        if isinstance(raw_rules, dict):
+            raw_rules = raw_rules.get("rules", raw_rules.get("requirements"))
+        if not isinstance(raw_rules, list):
+            ap.error("需求文件需要规则数组，或含 rules / requirements 的对象")
 
         def rid_of(x):
             if isinstance(x, dict):
                 return str(x.get("id", "")).strip()
+            if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*-[A-Za-z0-9_-]+",str(x).strip()):
+                return str(x).strip()
             m = re.search(r"R-\d+", str(x))
             return m.group(0) if m else ""
 
@@ -671,8 +690,7 @@ def main():
                                   if isinstance(x, dict) else str(x))
         covered_ids = set()
         for c in cases:
-            for tok in str(c.get("coverage_rule", "")).split(";"):
-                tok = tok.strip()
+            for tok in rule_tokens(c.get("coverage_rule")):
                 if tok in rule_ids:
                     covered_ids.add(tok)
         ratio = len(covered_ids) / len(rule_ids) if rule_ids else 0
@@ -681,7 +699,7 @@ def main():
         else:
             print(f"[✓] 需求覆盖率 {ratio:.0%}（{len(covered_ids)}/{len(rule_ids)}）")
     else:
-        linked = sum(1 for c in cases if (c.get("coverage_rule") or "").strip())
+        linked = sum(1 for c in cases if rule_tokens(c.get("coverage_rule")))
         print(f"[!] 未提供需求规则清单，跳过真实覆盖率计算；用例规则关联率 {linked/total:.0%}（仅供参考）")
         warns.append("未提供 --requirement-rules，覆盖率检查跳过")
 
@@ -693,6 +711,9 @@ def main():
     for label, key, ratio, lo, hi in (
             ("P0", "P0", p0r, args.p0_min, args.p0_max),
             ("P2", "P2", p2r, args.p2_min, args.p2_max)):
+        if args.scope == "module":
+            print(f"[i] 模块 {label} 占比 {ratio:.1%}，仅供参考")
+            continue
         if lo <= ratio <= hi:
             print(f"[✓] {label} 占比 {ratio:.0%}（{cnt[key]} 条）")
             continue
@@ -709,6 +730,11 @@ def main():
                 continue
         (warns if args.design_plan else fails).append(f"{label} 占比 {ratio:.0%} 不在 [{lo:.0%},{hi:.0%}]（当前 {cnt[key]} 条）")
 
+    invalid_priorities = [str(c.get("id","?")) for c in cases
+                          if norm_priority(c.get("priority")) not in PRIORITIES]
+    if invalid_priorities:
+        fails.append(f"优先级缺失或非法 {len(invalid_priorities)} 条，须为 P0–P3 {invalid_priorities[:10]}")
+
     # 4. 设计方法关联
     # 字段整体缺失 ≠ 字段填错。真实项目库常根本没有「设计方法」列（15 列里没这一项），
     # 此时逐条判"未关联合法方法"会得到 100% 失败——不是用例有问题，是这份库的字段形态不同。
@@ -719,7 +745,8 @@ def main():
             dm = [dm]
         return [x for x in (dm or []) if str(x).strip()]
 
-    if not any(_dm_of(c) for c in cases):
+    has_methods = any(_dm_of(c) for c in cases)
+    if not has_methods:
         print("[–] 第 4 项跳过：本库无 design_method 字段（不判违规；详见汇总「已跳过」）")
         skipped.append("第 4 项 设计方法关联：全库无 design_method 字段，本项未生效")
         bad_dm = []
@@ -732,16 +759,18 @@ def main():
     if bad_dm:
         fails.append(f"{len(bad_dm)} 条用例未关联合法测试设计方法"
                      f"（6 方法之一或多）: {bad_dm[:10]}")
-    elif not skipped:
+    elif has_methods:
         print(f"[✓] 全部 {total} 条用例均关联测试设计方法")
 
     # 5. 编造场景（coverage_rule 中的 R-xxx 必须落在需求清单内）
     if args.requirement_rules:
         fab = []
+        regression_ids = {t.strip() for t in args.regression_rules.split(",") if t.strip()}
         for c in cases:
-            for tok in str(c.get("coverage_rule", "")).split(";"):
-                tok = tok.strip()
-                if re.fullmatch(r"R-\d+", tok) and tok not in rule_ids:
+            for tok in rule_tokens(c.get("coverage_rule")):
+                is_regression = tok in regression_ids or (
+                    args.regression_prefix and tok.startswith(args.regression_prefix))
+                if tok not in rule_ids and not is_regression:
                     fab.append((c.get("id", "?"), tok))
         if fab:
             fails.append(f"{len(fab)} 条用例覆盖规则不在需求清单内（疑似编造）: {fab[:10]}")
@@ -832,6 +861,9 @@ def main():
     bad_title, no_steps, placeholder = [], [], []
     inline_steps = []
     title_map = {}
+    numeric_review = []
+    padded_steps = []
+    weak_steps = []
     for c in cases:
         cid = c.get("id", "?")
         t = case_title(c)
@@ -854,20 +886,35 @@ def main():
             title_map.setdefault((c.get("module", ""), norm(t)), []).append(cid)
         if not str(c.get("steps", "") or "").strip():
             no_steps.append(cid)
+        valid_action, bare_button, padding = step_evidence(c.get("steps"))
+        if padding:
+            padded_steps.append(str(cid))
+        if padding and (not valid_action or bare_button):
+            weak_steps.append(str(cid))
         # 8b：前置 / 步骤 / 预期的编号步骤必须**每步一行**——一行里塞 1.甲2.乙3.丙
         #     会把多条断言挤成一段，执行时只验第一条，且无法逐条判定。
         #     判据锚优秀库实测：1278 条里三字段**零违规**（唯一的 9 处"同行多编号"
         #     全是「（从上到下分别是：按钮1、按钮2、按钮3）」这类括号枚举，不是步骤）。
-        #     所以先剔除括号内容再数编号，一行 ≥2 个编号标记即违规。
+        #     仅对行首明确且连续的编号做拆分。数值粘连另列人工复核。
         for field in ("precondition", "steps", "expected"):
-            body = str(c.get(field, "") or "")
+            body = "\n".join(_lines(c.get(field)))
             if not body.strip():
                 continue
-            bad = [(i, ln.strip()) for i, ln in enumerate(body.split("\n"), 1)
-                   if len(INLINE_STEP_RE.findall(BRACKET_RE.sub("", strip_display_literals(ln)))) >= 2]
+            bad = []
+            for line_no, line in enumerate(body.splitlines(),1):
+                if inline_offsets(line):
+                    bad.append((line_no, line))
+                elif review_reason(line):
+                    numeric_review.append((cid,field,line_no))
             if bad:
                 inline_steps.append((cid, field, bad[0][1]))
 
+    if numeric_review:
+        warns.append(f"疑似数字与编号粘连或截断 {len(numeric_review)} 行，逐项核对原文 {numeric_review[:8]}")
+    if padded_steps:
+        warns.append(f"{len(padded_steps)} 条步骤含泛化位置或观察套话，复核动作和对象 {padded_steps[:10]}")
+    if weak_steps:
+        fails.append(f"{len(weak_steps)} 条移除套话后缺少动作或具体按钮 {weak_steps[:10]}")
     if bad_title:
         fails.append(f"{len(bad_title)} 条用例标题不合规（≤{args.title_max} 字 / 无序号前缀 / 无【】 / 无句末标点）: {bad_title[:10]}")
     else:
@@ -877,14 +924,15 @@ def main():
     if placeholder:
         fails.append(f"{len(placeholder)} 条用例标题含占位残留（待XX更新/TBD/XXX）: {placeholder[:5]}")
     if inline_steps:
-        msg = (f"{len(inline_steps)} 条用例存在「同行多编号」步骤（前置/步骤/预期每条编号"
+        affected_cases = len({c for c, _, _ in inline_steps})
+        msg = (f"{len(inline_steps)} 个字段涉及 {affected_cases} 条记录，存在「同行多编号」步骤（前置/步骤/预期每条编号"
                f"必须换行，一行一步）: "
                + "、".join(f"{c}({f} 第{i}行)" for c, f, i in inline_steps[:10]))
         if args.step_lines_mode == "block":
             fails.append(msg)
         else:
             warns.append(msg)
-        print(f"[!] 步骤换行：{len(inline_steps)} 条用例存在同行多编号（每步应独占一行）")
+        print(f"[!] 步骤换行：{affected_cases} 条记录、{len(inline_steps)} 个字段含同行多编号")
     dup_titles = [(k[1], v) for k, v in title_map.items() if len(v) > 1]
     if dup_titles:
         warns.append(f"{len(dup_titles)} 组同模块标题重名，须靠唯一用例编号区分: {dup_titles[:5]}")
@@ -968,7 +1016,7 @@ def main():
             if zero_lib:
                 parts.append(f"整库 {lib_total} 条 UI 族用例为 0 条")
             if thin:
-                parts += [f"{m}({ui}/{tot}, {ui/tot:.0%})" for m, ui, tot in thin[:8]]
+                parts += [f"{m}({ui}/{tot}, {ui/tot:.1%})" for m, ui, tot in thin[:8]]
             msg = (f"UI 覆盖缺失：{'；'.join(parts)}"
                    + (f"（共 {len(thin)} 个模块低于 {args.ui_cover_min:.0%}）" if thin else "")
                    + "。页面型功能点应补界面交互 / UI 元素 / 文字查验类用例"
@@ -1030,13 +1078,18 @@ def main():
             print("[✓] 非功能五特性均有覆盖（" +
                   "、".join(f"{k}{n}" for k, n in nf_hit.items()) + "）")
 
+    anchors = [str(c.get("id","?")) for c in cases
+               if str(c.get("module") or "").strip() in rule_tokens(c.get("coverage_rule"))]
+    if anchors:
+        fails.append(f"模块名不能充当需求编号 {len(anchors)} 条 {anchors[:10]}")
+
     # 10. 孤儿用例（无 coverage_rule，且未标 exploratory；默认直接阻断）
     # 「全库都没有 coverage_rule 且没给需求清单」= 这份库根本不做需求追溯，
     # 此时每条都算孤儿（100%），判它没有信息量。跳过并显式登记，不静默放行。
-    has_rule_field = any(str(c.get("coverage_rule", "") or "").strip() for c in cases)
+    has_rule_field = any(rule_tokens(c.get("coverage_rule")) for c in cases)
     orphans = []
     for c in cases:
-        if str(c.get("coverage_rule", "") or "").strip():
+        if rule_tokens(c.get("coverage_rule")):
             continue
         v = c.get("exploratory")
         if v is True or str(v).strip().lower() in ("1", "true", "yes", "y"):
@@ -1054,7 +1107,7 @@ def main():
         warns.append(f"{len(orphans)} 条孤儿用例（占比 {orphan_ratio:.0%}，未超上限 "
                      f"{args.orphan_max:.0%}）: {orphans[:10]}")
     else:
-        print(f"[✓] 无孤儿用例（每条用例均有需求映射）")
+        print("[✓] 无孤儿用例（已填写关联或标明探索项）")
 
     # 需求 → 用例 的显式回指索引（第 11/13 项共用；只认 coverage_rule 里写明的规则 ID）
     #
@@ -1070,10 +1123,7 @@ def main():
 
     linked, reg_linked = {}, {}
     for c in cases:
-        for tok in str(c.get("coverage_rule", "") or "").split(";"):
-            tok = tok.strip()
-            if not tok:
-                continue
+        for tok in rule_tokens(c.get("coverage_rule")):
             ok = tok in rule_ids or bool(re.fullmatch(r"R-\d+", tok)) or (
                 bool(reg_prefix) and tok.startswith(reg_prefix))
             if not ok:
@@ -1149,7 +1199,9 @@ def main():
             print(f"[✓] 无单例规则（每条需求至少 2 条用例或有豁免说明）")
 
     # 12. 方法一致性（M2）：声称的方法必须有落地证据，否则判"方法虚标"
-    if args.method_check != "off" and not args.design_plan:
+    if args.method_check != "off" and not has_methods:
+        skipped.append("第 12 项 方法一致性缺少 design_method 证据")
+    if args.method_check != "off" and not args.design_plan and has_methods:
         fake, thin = [], []
         for c in cases:
             cid = c.get("id", "?")
@@ -1395,7 +1447,10 @@ def main():
         for w in warns:
             print(f"  ! {w}")
         return 1
-    print("=== 预审全部通过 ===")
+    if skipped or not args.requirement_rules:
+        print("=== 已执行的预审项无阻断，缺失证据见跳过项或告警 ===")
+    else:
+        print("=== 预审全部通过 ===")
     for w in warns:
         print(f"  ! {w}")
     return 0

@@ -83,7 +83,7 @@ testcase-generator/
 │   ├── defect_loop.md        # ★Defect loop (real-defect layer): escape gap G4 + gap classes + backfill order
 │   ├── workflow.md           # Quality-assurance overview (seven gates + one retrospective + accelerators)
 │   └── memory_mechanism.md   # Memory mechanism
-└── scripts/                 # Executable scripts (26, Python 3.13/3.14)
+└── scripts/                 # Executable scripts (28, Python 3.13/3.14)
     ├── extract_requirements.py  # Step1 extract requirement rule list
     ├── map_coverage.py          # Case ↔ requirement coverage mapping
     ├── prescreen.py             # Quality prescreen gate (14 checks)

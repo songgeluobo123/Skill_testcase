@@ -49,7 +49,7 @@
 
 - SKILL.md 负责流程入口。references/delivery.md 提供生成与预审命令，references/troubleshooting.md 收录排障记录。
 - references/ 含 31 篇指南。主要入口为 test_methods.md、testpoint_checklist.md、modeling.md、case_design.md、priority_p0_p3.md、quality_prescreen.md。
-- scripts/ 含 26 个 Python 文件。design_plan.py 展开区间、生成草稿，prescreen.py 验证设计，score_testcases.py 评分，to_excel.py 导出。
+- scripts/ 含 28 个 Python 文件。design_plan.py 展开区间、生成草稿，prescreen.py 验证设计，score_testcases.py 评分，to_excel.py 导出。
 - tests/run_all.py 运行回归，test_design_plan.py 负责新模式。doc_stats.py --check 校验文档计数。
 - `data_rules.json` — 可执行数据校验规则库模板（六种 type），复制到项目按真实字段填。
 
@@ -89,6 +89,13 @@
 - **本地预览器占用 xlsx** → `PermissionError`；先写临时名再覆盖，不中断整条生成链。
 
 ## 9. 版本记录
+
+### 2026-12-17 · V2.1 存量用例评审
+
+- 按整库与模块区分优先级口径，统一步骤编号识别与套话复核。
+- 存量评审按清单核对需求 ID，未提供清单时标注为待核，方法证据缺失项单列。
+- 修改明细按记录数、涉及用例数与不同字段数对账。使用原始数据只读验证。
+- 验证入口为 tests/run_all.py，专项回归见 tests/test_legacy_review.py。
 
 ### 2026-12-17 · V2 用例设计与编写
 

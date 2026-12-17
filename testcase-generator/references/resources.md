@@ -3,6 +3,8 @@
 新编路径先读 test_methods.md、testpoint_checklist.md、modeling.md、case_design.md 和 delivery.md。scripts/design_plan.py 可展开闭区间和生成单步草稿。历史资料中的条数目标仅供旧模式参考。
 
 
+存量体检使用 scripts/normalize_legacy.py。scripts/legacy_review.py 汇总模块、规则核对、编写复核和修改明细。scripts/step_lines.py 为预审、体检和 Excel 导出提供统一的步骤编号识别。
+
 ### references/
 - `analysis_gate.md` — **流程闸门与硬约束**：阶段 1《测试分析报告》→ 🚧 STOP & ASK → 阶段 2 生成的两阶段流程、报告九节模板（含**本次可达上限**的目标校准、**规则可测率**与**组合覆盖**）、五条硬约束 H1–H5（禁止假设 / 咨询必做 / 术语一致 / 来源可追溯 / 多源融合显式标注）、业务规则咨询三知识源、变更分析、生成后五项自评。
 - `rule_contract.md` — **规则契约（Step 1.5 强制中间产物）**：为什么七道闸门全在用例侧（一条不可测规则 + 10 条用例 = 预审全绿 + 评分 100）、四槽位与七类不可验证症状、`split` 拆行规则（表格一条记录一行）、三态判定 U1–U5、`lint` R1–R7、`cover` 三分母（不可测只报数不折算）、与矩阵/状态模型的三维正交分工、人审四问、已知局限。

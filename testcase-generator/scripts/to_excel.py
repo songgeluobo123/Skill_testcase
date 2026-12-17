@@ -100,38 +100,10 @@ def dm_to_str(dm):
     return " / ".join(dm)
 
 
-STEP_SPLIT_RE = re.compile(r"(?<!\d)(\d{1,2})\s*([.、．])(?!\d)")
-
-
-def split_inline_steps(text):
-    """把「1. 甲2. 乙3. 丙」拆成每步一行（导出层兜底规范化）。
-
-    只拆**编号递增**的序列（1→2→3…），避免误伤版本号（v1.2.3）、小数（3.8-4.4）、
-    日期（2025.03）——它们要么不匹配正则（点后接数字），要么编号不递增。
-    已有换行的行逐行处理；单编号行原样返回。
-
-    为什么在导出层做：预审 8b 管「生成时写对」，这里管「导出的表一定是对的」——
-    使用者打开 Excel 时看到的就是分行结果，不用回头改 JSON。
-    """
-    if not text:
-        return text
-    out_lines = []
-    for line in str(text).split("\n"):
-        marks = list(STEP_SPLIT_RE.finditer(line))
-        if len(marks) < 2:
-            out_lines.append(line)
-            continue
-        nums = [int(m.group(1)) for m in marks]
-        if not all(b == a + 1 for a, b in zip(nums, nums[1:])):
-            out_lines.append(line)          # 编号不递增：可能是引用/手误，不拆
-            continue
-        seg, last = [], 0
-        for m in marks:
-            seg.append(line[last:m.start()])
-            last = m.start()
-        seg.append(line[last:])
-        out_lines.extend(x.strip() for x in seg if x.strip())
-    return "\n".join(out_lines)
+if __package__:
+    from .step_lines import split_inline_steps
+else:
+    from step_lines import split_inline_steps
 
 
 def td_to_str(v):
